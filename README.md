@@ -81,3 +81,7 @@ Yayın adresinin **Authentication → Settings → Authorized domains** listesin
 
 - Misafir kaydı o tarayıcıya bağlıdır. Tarayıcı verisini silen ya da başka cihazdan giren kişi yeni kayıt açar; eskisini Yönetim'den silebilirsin.
 - Firebase Spark planının günlük okuma/yazma limitleri bu boyuttaki bir grup için fazlasıyla yeterli.
+
+## Yayınlamadan önce
+
+`python3 tools/stamp.py` çalıştır: CSS ve JS adreslerine içerik özeti ekler, telefonlar eski dosyaları önbellekten kullanmaz.
