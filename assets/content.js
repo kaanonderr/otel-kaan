@@ -59,6 +59,69 @@ export const FILMS = [
   { id: "truman", t: "The Truman Show", y: 1998, g: "Dram", dk: 103, lang: "en", imdb: "tt0120382", w: "Hayatı canlı yayında olan adam." },
   { id: "socialnet", t: "The Social Network", y: 2010, g: "Dram", dk: 120, lang: "en", imdb: "tt1285016", w: "Facebook'un kuruluşu." }
 ];
+
+// IMDb kimliği ve afişi (IMDb'den bir kez çekildi; misafirin tarayıcısı ayrıca aramaz).
+const IMDB = {
+  hababam: ["tt0252487", "MV5BZTdhN2ViYjctMGZlZi00ZGRmLWIxMWQtNzJiMDY1ZDcxNjJmXkEyXkFqcGc@"],
+  gora: ["tt0384116", "MV5BMjE0MTY2MDI3NV5BMl5BanBnXkFtZTcwNTc1MzEzMQ@@"],
+  arog: ["tt1286126", "MV5BMDMyODRjMWMtNzkzMi00NmJmLTljODEtMWI3NWViZjYxZmZjXkEyXkFqcGc@"],
+  vizontele: ["tt0270053", "MV5BZjVmYTAwYjUtNWI3ZC00YTQzLWE5NmMtYTk3YjExOTI1ZjJmXkEyXkFqcGc@"],
+  organize: ["tt0470883", "MV5BOTM4MjY0NTQ3OF5BMl5BanBnXkFtZTcwMjI5NjkzMQ@@"],
+  yahsibati: ["tt1567448", "MV5BMTMyMWY0NzQtZmNkNS00ZGQ3LWIzNTEtNzY1ODEyYmIwNWMzXkEyXkFqcGc@"],
+  recep: ["tt1193516", "MV5BYzU0M2JkZTItNWEwYy00Y2ViLTg4YjMtNTEzMTcxYzA3NWU3XkEyXkFqcGc@"],
+  hokkabaz: ["tt0827503", "MV5BYjBiZmJlMTEtZDA1ZS00ZGYyLTliNmQtYTk4OGQyNGE4MTY3XkEyXkFqcGc@"],
+  babamveoglum: ["tt0476735", "MV5BZDE3MTBkNmQtNGFjMC00YTcwLWExY2ItN2MyMGZkNWJlMmFmXkEyXkFqcGc@"],
+  ayla: ["tt6316138", "MV5BMDRhYTNiMjMtY2U1OC00NWIwLTk0MTEtMDY1NTMxZDExYjBmXkEyXkFqcGc@"],
+  homealone: ["tt0099785", "MV5BNzNmNmQ2ZDEtMTc1MS00NjNiLThlMGUtZmQxNTg1Nzg5NWMzXkEyXkFqcGc@"],
+  jumpstreet: ["tt1232829", "MV5BMTg2NjJiODctM2IyMS00MmQ5LWI1YmQtNTBjMTI4M2U2YzA5XkEyXkFqcGc@"],
+  freeguy: ["tt6264654", "MV5BN2I0MGMxYjUtZTZiMS00MzMxLTkzNWYtMDUyZmUwY2ViYTljXkEyXkFqcGc@"],
+  jumanji: ["tt2283362", "MV5BZjI5MzdmODctYjA4NS00ZmMxLWJlOWUtOGVhMjA0OGMxMWYzXkEyXkFqcGc@"],
+  budapest: ["tt2278388", "MV5BMzM5NjUxOTEyMl5BMl5BanBnXkFtZTgwNjEyMDM0MDE@"],
+  interstellar: ["tt0816692", "MV5BYzdjMDAxZGItMjI2My00ODA1LTlkNzItOWFjMDU5ZDJlYWY3XkEyXkFqcGc@"],
+  inception: ["tt1375666", "MV5BMjAxMzY3NjcxNF5BMl5BanBnXkFtZTcwNTI5OTM0Mw@@"],
+  matrix: ["tt0133093", "MV5BN2NmN2VhMTQtMDNiOS00NDlhLTliMjgtODE2ZTY0ODQyNDRhXkEyXkFqcGc@"],
+  dune: ["tt1160419", "MV5BNWIyNmU5MGYtZDZmNi00ZjAwLWJlYjgtZTc0ZGIxMDE4ZGYwXkEyXkFqcGc@"],
+  dune2: ["tt15239678", "MV5BNTc0YmQxMjEtODI5MC00NjFiLTlkMWUtOGQ5NjFmYWUyZGJhXkEyXkFqcGc@"],
+  rpo: ["tt1677720", "MV5BNzVkMTgzODQtMWIwZC00NzE4LTgzZjYtMzAwM2I5OGZhNjE4XkEyXkFqcGc@"],
+  eeaao: ["tt6710474", "MV5BOWNmMzAzZmQtNDQ1NC00Nzk5LTkyMmUtNGI2N2NkOWM4MzEyXkEyXkFqcGc@"],
+  bttf: ["tt0088763", "MV5BZmM3ZjE0NzctNjBiOC00MDZmLTgzMTUtNGVlOWFlOTNiZDJiXkEyXkFqcGc@"],
+  spiderverse: ["tt4633694", "MV5BMjMwNDkxMTgzOF5BMl5BanBnXkFtZTgwNTkwNTQ3NjM@"],
+  acrossverse: ["tt9362722", "MV5BNThiZjA3MjItZGY5Ni00ZmJhLWEwN2EtOTBlYTA4Y2E0M2ZmXkEyXkFqcGc@"],
+  shrek: ["tt0126029", "MV5BN2FkMTRkNTUtYTI0NC00ZjI4LWI5MzUtMDFmOGY0NmU2OGY1XkEyXkFqcGc@"],
+  up: ["tt1049413", "MV5BNmI1ZTc5MWMtMDYyOS00ZDc2LTkzOTAtNjQ4NWIxNjYyNDgzXkEyXkFqcGc@"],
+  toystory: ["tt0114709", "MV5BZTA3OWVjOWItNjE1NS00NzZiLWE1MjgtZDZhMWI1ZTlkNzYwXkEyXkFqcGc@"],
+  ratatouille: ["tt0382932", "MV5BMTMzODU0NTkxMF5BMl5BanBnXkFtZTcwMjQ4MzMzMw@@"],
+  coco: ["tt2380307", "MV5BMDIyM2E2NTAtMzlhNy00ZGUxLWI1NjgtZDY5MzhiMDc5NGU3XkEyXkFqcGc@"],
+  insideout: ["tt2096673", "MV5BOTgxMDQwMDk0OF5BMl5BanBnXkFtZTgwNjU5OTg2NDE@"],
+  kungfupanda: ["tt0441773", "MV5BZDU5MDNiMGItYjVmZi00NDUxLTg2OTktNGE0NzNlNzM4NzgyXkEyXkFqcGc@"],
+  hoteltr: ["tt0837562", "MV5BMTM3NjQyODI3M15BMl5BanBnXkFtZTcwMDM4NjM0OA@@"],
+  topgun: ["tt1745960", "MV5BMDBkZDNjMWEtOTdmMi00NmExLTg5MmMtNTFlYTJlNWY5YTdmXkEyXkFqcGc@"],
+  madmax: ["tt1392190", "MV5BZDRkODJhOTgtOTc1OC00NTgzLTk4NjItNDgxZDY4YjlmNDY2XkEyXkFqcGc@"],
+  darkknight: ["tt0468569", "MV5BMTMxNTMwODM0NF5BMl5BanBnXkFtZTcwODAyMTk2Mw@@"],
+  endgame: ["tt4154796", "MV5BMTc5MDE2ODcwNV5BMl5BanBnXkFtZTgwMzI2NzQ2NzM@"],
+  infinitywar: ["tt4154756", "MV5BMjMxNjY2MDU1OV5BMl5BanBnXkFtZTgwNzY1MTUwNTM@"],
+  nowayhome: ["tt10872600", "MV5BMmFiZGZjMmEtMTA0Ni00MzA2LTljMTYtZGI2MGJmZWYzZTQ2XkEyXkFqcGc@"],
+  quietplace: ["tt6644200", "MV5BMjI0MDMzNTQ0M15BMl5BanBnXkFtZTgwMTM5NzM3NDM@"],
+  signs: ["tt0286106", "MV5BNDUwMDUyMDAyNF5BMl5BanBnXkFtZTYwMDQ3NzM3"],
+  sixthsense: ["tt0167404", "MV5BZWQ2OTY0M2UtMTQxNC00MmIzLTllNDQtNDQ0MTQyYzI2M2ZiXkEyXkFqcGc@"],
+  split: ["tt4972582", "MV5BNTZjNmVjMzAtZjg2Mi00MWNmLTk5NTItOTExZDYwNTE2YmExXkEyXkFqcGc@"],
+  insidious: ["tt1591095", "MV5BMTYyOTAxMDA0OF5BMl5BanBnXkFtZTcwNzgwNTc1NA@@"],
+  knivesout: ["tt8946378", "MV5BZDU5ZTRkYmItZjg0Mi00ZTQwLThjMWItNWM3MTMxMzVjZmVjXkEyXkFqcGc@"],
+  glassonion: ["tt11564570", "MV5BMzI2ZDYxZTEtMzVlOC00OTUyLTgyNTAtYWFhNmRhZjAzZWE1XkEyXkFqcGc@"],
+  nowyousee: ["tt1670345", "MV5BMTY0NDY3MDMxN15BMl5BanBnXkFtZTcwOTM5NzMzOQ@@"],
+  prestige: ["tt0482571", "MV5BZWU0NWZhYzMtZmNlYy00MjA1LTgyZWEtYmNjNzdjYmRkOTkzXkEyXkFqcGc@"],
+  hp1: ["tt0241527", "MV5BNTU1MzgyMDMtMzBlZS00YzczLThmYWEtMjU3YmFlOWEyMjE1XkEyXkFqcGc@"],
+  lotr1: ["tt0120737", "MV5BNzIxMDQ2YTctNDY4MC00ZTRhLTk4ODQtMTVlOWY4NTdiYmMwXkEyXkFqcGc@"],
+  potc: ["tt0325980", "MV5BNDhlMzEyNzItMTA5Mi00YWRhLThlNTktYTQyMTA0MDIyNDEyXkEyXkFqcGc@"],
+  jurassic: ["tt0107290", "MV5BMjM2MDgxMDg0Nl5BMl5BanBnXkFtZTgwNTM2OTM5NDE@"],
+  forrest: ["tt0109830", "MV5BNDYwNzVjMTItZmU5YS00YjQ5LTljYjgtMjY2NDVmYWMyNWFmXkEyXkFqcGc@"],
+  truman: ["tt0120382", "MV5BNzA3ZjZlNzYtMTdjMy00NjMzLTk5ZGYtMTkyYzNiOGM1YmM3XkEyXkFqcGc@"],
+  socialnet: ["tt1285016", "MV5BMjlkNTE5ZTUtNGEwNy00MGVhLThmZjMtZjU1NDE5Zjk1NDZkXkEyXkFqcGc@"]
+};
+for (const f of FILMS) {
+  const m = IMDB[f.id];
+  if (m) { f.imdb = m[0]; f.poster = `https://m.media-amazon.com/images/M/${m[1]}._V1_QL75_UX300_.jpg`; }
+}
 export const GENRES = ["Komedi", "Aksiyon", "Bilim kurgu", "Animasyon", "Süper kahraman", "Macera", "Fantastik", "Gerilim", "Korku", "Gizem", "Dram"];
 export const GENRE_COLORS = { "Komedi": "#d97706", "Bilim kurgu": "#2563eb", "Animasyon": "#db2777", "Gerilim": "#334155", "Korku": "#1f2937", "Gizem": "#7c3aed", "Macera": "#ea580c", "Aksiyon": "#dc2626", "Süper kahraman": "#b91c1c", "Fantastik": "#059669", "Dram": "#0369a1", "Öneri": "#0d9488" };
 

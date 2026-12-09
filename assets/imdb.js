@@ -30,7 +30,7 @@ async function viaFetch(q) {
 
 // Eski JSONP servisi 3+ kelimede geçersiz geri çağırma adı döndürüyor; bu yüzden
 // en fazla iki kelimeyle sorulur, kalan kelimeler sonuçlar içinde süzülür.
-const words = q => fold(q).replace(/[^a-z0-9 ]/g, " ").trim().split(/\s+/).filter(Boolean);
+const words = q => fold(q).replace(/[.'’]/g, "").replace(/[^a-z0-9 ]/g, " ").trim().split(/\s+/).filter(Boolean);
 function viaJsonp(q) {
   const w = words(q), k = w.slice(0, 2).join("_").slice(0, 40);
   if (!k) return Promise.resolve([]);
@@ -47,7 +47,9 @@ function viaJsonp(q) {
   }), 7000);
 }
 
-let mode = null; // "fetch" | "jsonp" | "down"
+// IMDb'nin yeni servisi tarayıcıdan çağrıya izin vermiyor (CORS); JSONP birinci yol,
+// fetch yalnızca JSONP çalışmazsa denenir.
+let mode = null; // "jsonp" | "fetch"
 export async function search(q) {
   q = String(q || "").trim();
   if (q.length < 2) return [];
@@ -55,10 +57,10 @@ export async function search(q) {
   const c = cache[key];
   if (c && Date.now() - c.at < TTL) return c.r;
   let r;
-  if (mode !== "jsonp") {
-    try { r = await viaFetch(q); mode = "fetch"; } catch (e) { if (mode === "fetch") throw e; }
+  if (mode !== "fetch") {
+    try { r = await viaJsonp(q); mode = "jsonp"; } catch (e) { if (mode === "jsonp") throw e; }
   }
-  if (!r) { r = await viaJsonp(q); mode = "jsonp"; }
+  if (!r) { r = await viaFetch(q); mode = "fetch"; }
   cache[key] = { at: Date.now(), r: r.slice(0, 10) }; save();
   return r;
 }
