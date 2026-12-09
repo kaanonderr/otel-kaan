@@ -1,0 +1,134 @@
+rules_version = '2';
+
+// Otel Kaan · Firestore güvenlik kuralları
+// ÖNEMLİ: Aşağıdaki ADMIN_EMAIL yerine kendi admin e-postanı yaz
+// (assets/config.js içindeki adminEmail ile aynı olmalı).
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function isAdmin() { return signedIn() && request.auth.token.email == 'ADMIN_EMAIL' && request.auth.token.email_verified == true; }
+    function isMember() { return signedIn() && exists(/databases/$(database)/documents/members/$(request.auth.uid)); }
+    function canRead() { return isAdmin() || isMember(); }
+    function owns() { return request.resource.data.uid == request.auth.uid; }
+    function wasMine() { return resource.data.uid == request.auth.uid; }
+    function str(v, n) { return v is string && v.size() <= n; }
+    function onlyKeys(keys) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys); }
+
+    // Davet kodları: kod bilinirse tek tek okunabilir, listelenemez.
+    match /invites/{code} {
+      allow get: if signedIn();
+      allow list, write: if isAdmin();
+    }
+    match /banned/{uid} {
+      allow get: if signedIn();
+      allow list, write: if isAdmin();
+    }
+    match /config/{id} {
+      allow read: if canRead();
+      allow write: if isAdmin();
+    }
+
+    // Misafirler: herkes kendi kaydını yönetir, onay/ret sadece admin.
+    match /members/{uid} {
+      allow read: if canRead();
+      allow create: if isAdmin() || (
+        signedIn() && request.auth.uid == uid
+        && !exists(/databases/$(database)/documents/banned/$(uid))
+        && exists(/databases/$(database)/documents/invites/$(request.resource.data.code))
+        && request.resource.data.status == 'draft'
+        && !('host' in request.resource.data)
+        && str(request.resource.data.name, 32)
+      );
+      allow update: if isAdmin() || (
+        signedIn() && request.auth.uid == uid
+        && request.resource.data.code == resource.data.code
+        && request.resource.data.get('host', false) == resource.data.get('host', false)
+        && (request.resource.data.status == resource.data.status
+            || (resource.data.status == 'draft' && request.resource.data.status == 'pending'))
+        && str(request.resource.data.name, 32)
+      );
+      allow delete: if isAdmin();
+    }
+
+    // Özel bilgiler (alerji, ev sahibine not): sadece kişinin kendisi ve admin.
+    match /private/{uid} {
+      allow read, write: if isAdmin() || (signedIn() && request.auth.uid == uid);
+    }
+
+    // Yatak yerleri ve banyo saatleri: boşsa kapılır, sadece sahibi bırakır.
+    match /spots/{id} {
+      allow read: if canRead();
+      allow create: if isMember() && owns();
+      allow update: if isAdmin();
+      allow delete: if isAdmin() || (isMember() && wasMine());
+    }
+    match /bath/{id} {
+      allow read: if canRead();
+      allow create: if isMember() && owns();
+      allow update: if isAdmin();
+      allow delete: if isAdmin() || (isMember() && wasMine());
+    }
+
+    match /chat/{id} {
+      allow read: if canRead();
+      allow create: if isMember() && owns() && str(request.resource.data.text, 400);
+      allow delete: if isAdmin() || (isMember() && wasMine());
+    }
+    match /feed/{id} {
+      allow read: if canRead();
+      allow create: if canRead() && owns() && str(request.resource.data.text, 200);
+      allow delete: if isAdmin();
+    }
+
+    // Şarkı, fikir ve film önerileri: oylar sadece "votes" alanını değiştirebilir.
+    match /songs/{id} {
+      allow read: if canRead();
+      allow create: if isMember() && owns() && str(request.resource.data.title, 80);
+      allow update: if isAdmin() || (isMember() && onlyKeys(['votes']));
+      allow delete: if isAdmin() || (isMember() && wasMine());
+    }
+    match /ideas/{id} {
+      allow read: if canRead();
+      allow create: if isMember() && owns() && str(request.resource.data.text, 140);
+      allow update: if isAdmin() || (isMember() && onlyKeys(['votes']));
+      allow delete: if isAdmin() || (isMember() && wasMine());
+    }
+    match /films/{id} {
+      allow read: if canRead();
+      allow create: if isMember() && owns() && str(request.resource.data.title, 60);
+      allow update: if isAdmin();
+      allow delete: if isAdmin() || (isMember() && wasMine());
+    }
+
+    match /polls/{id} {
+      allow read: if canRead();
+      allow write: if isAdmin();
+    }
+
+    // Skor belgesi kimliği: <uid>_<oyun>
+    match /scores/{id} {
+      allow read: if canRead();
+      allow create, update: if isMember() && owns()
+        && id == request.auth.uid + '_' + request.resource.data.game
+        && request.resource.data.score is number;
+      allow delete: if isAdmin();
+    }
+
+    match /expenses/{id} {
+      allow read: if canRead();
+      allow create: if isMember() && owns()
+        && request.resource.data.amount is number
+        && request.resource.data.amount > 0 && request.resource.data.amount < 100000
+        && str(request.resource.data.desc, 60);
+      allow delete: if isAdmin() || (isMember() && wasMine());
+    }
+
+    match /tasks/{id} {
+      allow read: if canRead();
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin() || (isMember() && onlyKeys(['uid', 'name', 'done']));
+    }
+  }
+}
