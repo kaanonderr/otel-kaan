@@ -637,7 +637,7 @@ function imOutHTML() {
   if (imBusy) return `<p class="mut small">IMDb'de aranıyor…</p>`;
   if (imErr) return `<p class="small" style="color:var(--warn)">${esc(imErr)}</p>${manual}`;
   if (!imRes) return `<p class="mut small">En az 2 harf yaz; sonuçlar IMDb'den gelir.</p>`;
-  if (!imRes.length) return `<p class="mut small">IMDb'de sonuç yok.</p>${manual}`;
+  if (!imRes.length) return `<p class="mut small">Bu adla film bulunamadı.</p>${manual}`;
   return `<div class="imres">${imRes.map((r, i) => `<button type="button" class="imr" data-act="imPick" data-i="${i}">${r.img ? `<img src="${esc(r.img)}" alt="" loading="lazy">` : `<span class="noimg">${ic("film")}</span>`}<span class="grow"><b>${esc(r.t)}</b><small>${[r.y, kindTR(r.kind)].filter(Boolean).map(esc).join(" · ")}</small><small class="dim">${esc(r.stars)}</small></span></button>`).join("")}</div>${manual}`;
 }
 const imOut = () => { const o = $("#imout"); if (o) o.innerHTML = imOutHTML(); };
@@ -647,7 +647,7 @@ async function imRun() {
   imBusy = true; imOut();
   try {
     const r = await imdbSearch(q); if (seq !== imSeq) return;
-    imRes = [...r].sort((a, b) => isMovie(b) - isMovie(a)).slice(0, 8);
+    imRes = r.filter(isMovie).slice(0, 8);
   } catch (e) { if (seq !== imSeq) return; imRes = null; imErr = "IMDb'ye şu an ulaşılamıyor. Filmi aşağıdan elle ekleyebilirsin."; }
   imBusy = false; imOut();
 }

@@ -2,7 +2,7 @@
 // Önce fetch denenir; tarayıcı engellerse eski JSONP servisine düşer.
 // Sonuçlar ve afişler bu tarayıcıda önbelleğe alınır.
 
-const CK = "ok-imdb-v1", TTL = 14 * 864e5, MISS_TTL = 864e5;
+const CK = "ok-imdb-v2", TTL = 14 * 864e5, MISS_TTL = 864e5;
 let cache = {};
 try { cache = JSON.parse(localStorage.getItem(CK) || "{}") || {}; } catch (e) { cache = {}; }
 const save = () => { try { localStorage.setItem(CK, JSON.stringify(cache)); } catch (e) {} };
@@ -28,13 +28,19 @@ async function viaFetch(q) {
   return norm(j.d);
 }
 
+// Eski JSONP servisi 3+ kelimede geçersiz geri çağırma adı döndürüyor; bu yüzden
+// en fazla iki kelimeyle sorulur, kalan kelimeler sonuçlar içinde süzülür.
+const words = q => fold(q).replace(/[^a-z0-9 ]/g, " ").trim().split(/\s+/).filter(Boolean);
 function viaJsonp(q) {
-  const k = fold(q).replace(/[^a-z0-9 ]/g, "").trim().replace(/\s+/g, "_").slice(0, 40);
+  const w = words(q), k = w.slice(0, 2).join("_").slice(0, 40);
   if (!k) return Promise.resolve([]);
+  const rest = w.slice(2);
+  const score = x => { const t = words(`${x.t} ${x.y} ${x.stars}`).join(" "); return rest.filter(r => t.includes(r)).length; };
   return withTimeout(new Promise((res, rej) => {
     const cb = "imdb$" + k, s = document.createElement("script");
+    s.charset = "utf-8";
     const done = () => { try { delete window[cb]; } catch (e) { window[cb] = undefined; } s.remove(); };
-    window[cb] = j => { done(); res(norm(j && j.d)); };
+    window[cb] = j => { done(); const r = norm(j && j.d); res(rest.length ? r.map((x, i) => [x, score(x), i]).sort((a, b) => b[1] - a[1] || a[2] - b[2]).map(a => a[0]) : r); };
     s.onerror = () => { done(); rej(new Error("jsonp")); };
     s.src = `https://sg.media-imdb.com/suggests/${k[0]}/${k}.json`;
     document.head.appendChild(s);
@@ -57,7 +63,7 @@ export async function search(q) {
   return r;
 }
 
-const MOVIE = new Set(["movie", "tvMovie", "feature", "TV movie", "video"]);
+const MOVIE = new Set(["movie", "feature"]);
 export const isMovie = x => MOVIE.has(x.kind);
 
 // Katalog filmi için afiş ve IMDb kimliğini bul.
@@ -76,17 +82,18 @@ function pump() {
   while (active < 3 && queue.length) {
     const { f, res } = queue.shift(); active++;
     (async () => {
-      let v = null;
+      let v = null, ok = true;
       try {
-        const r = await search(`${f.t} ${f.y || ""}`.trim());
+        const r = await search(f.t);
         const hit = (f.imdb && r.find(x => x.id === f.imdb))
           || r.find(x => isMovie(x) && f.y && Math.abs((+x.y || 0) - f.y) <= 1)
           || r.find(isMovie) || r[0];
         if (hit) v = { id: f.imdb || hit.id, img: hit.img, stars: hit.stars };
-      } catch (e) { v = null; }
-      cache["f:" + f.id] = { at: Date.now(), v }; save();
+      } catch (e) { v = null; ok = false; }
+      if (ok) { cache["f:" + f.id] = { at: Date.now(), v }; save(); }
       pending.delete(f.id); active--; res(v); pump();
     })();
   }
 }
 export const imdbUrl = id => id ? `https://www.imdb.com/title/${id}/` : "";
+export const imdbMode = () => mode;
