@@ -12,7 +12,9 @@ otel-kaan/
    ├─ data.js             ← Firebase / demo veri katmanı
    ├─ content.js          ← filmler, kurallar, adımlar (metinleri buradan değiştir)
    ├─ floor.js            ← şematik kat planı ve yatak yerleri
-   ├─ games.js            ← mini oyunlar
+   ├─ imdb.js             ← IMDb film arama
+   ├─ passport.js         ← basılı pasaport ve oda anahtarı kartı
+   ├─ qr.js               ← QR kodu üretici (MIT, Kazuhiko Arase)
    └─ app.css
 ```
 
@@ -59,17 +61,19 @@ Yayın adresinin **Authentication → Settings → Authorized domains** listesin
 
 1. `https://senin-adresin/#/admin` → **Google ile giriş yap** (config ve kurallardaki hesapla). Senin için otomatik bir "Ev sahibi" profili açılır.
 2. **Yönetim → Davet kodları** → bir kod oluştur (ör. `KAAN-2512`). "Kopyala" butonu link ile kodu birlikte kopyalar.
-3. **Yönetim → Ayarlar**: son zil saati (15:10), buluşma noktası, yol süreleri (toplu taşıma 40 dk, taksi 20 dk), kontenjan (6), taksi başı ücret, banyo sırası saatleri, **güzergah notu**. Güzergah notunu sadece davetliler görür; adres ve hat bilgisini kodun içine yazma, buraya yaz. Zorunlu pasaport adımlarını ve kapatmak istediğin yatak yerlerini de buradan seçersin.
+3. **Yönetim → Ayarlar**: son zil saati (15:10), buluşma noktası, yol süreleri (toplu taşıma 40 dk, taksi 20 dk), kontenjan (6), taksi başı ücret, **güzergah notu**. Güzergah notunu sadece davetliler görür; adres ve hat bilgisini kodun içine yazma, buraya yaz. Zorunlu pasaport adımlarını ve kapatmak istediğin yatak yerlerini de buradan seçersin.
 4. **Yönetim → Görevler** → *Varsayılan görevleri ekle*.
 5. Linki ve davet kodunu WhatsApp grubuna at.
 
 ## Nasıl işliyor?
 
 - Misafir davet koduyla kayıt açar (hesap gerekmez; kayıt o cihazda tutulur).
-- **Pasaport**: zorunlu adımların hepsi bitmeden *Rezervasyonu gönder* butonu açılmaz. Adımlar: profil, kat planından yatak yeri, ulaşım, banyo sırası, film oyu, yemek, minibar, müzik, oyun, lobi, kurallar.
+- **Pasaport**: zorunlu adımların hepsi bitmeden *Rezervasyonu gönder* butonu açılmaz. Adımlar: profil, kat planından yatak yeri, ulaşım, film oyu, yemek, minibar, müzik, lobi, kurallar. Her sayfanın üstündeki **İlerle** tuşu sıradaki eksik adıma götürür.
 - Gönderilen talep **Yönetim → Rezervasyonlar**'a düşer: *Onayla*, *Reddet ve sil* ya da *Engelle*. Reddedilen kişinin kaydı, yatak yeri ve özel bilgileri silinir. Engellenen cihaz tekrar kayıt açamaz.
 - Misafir listesinde sadece onaylılar görünür. Alerji ve "Kaan'a not" alanlarını sadece sen görürsün.
 - Bir davet kodunu silersen o kodla yeni kayıt açılamaz (mevcut kayıtlar kalır).
+- **Basılı pasaport**: Yönetim → Rezervasyonlar'da onaylı misafir için *Pasaportu yazdır* ya da *Tümünü yazdır*. A4, çift taraflı, kısa kenardan çevir; ortadan katla, zımbala. Son sayfada oda anahtarı kartları var. Misafir isterse Pasaport sayfasından fotoğraf yükler; fotoğrafı sadece o ve sen görürsün.
+- **Kapıda giriş**: pasaporttaki QR'ı yönetici girişli telefonla okut; misafir “giriş yaptı” olur ve sitedeki pasaportuna damga basılır.
 
 ## Metinleri ve planı değiştirmek
 

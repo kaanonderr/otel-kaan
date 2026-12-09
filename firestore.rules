@@ -57,7 +57,15 @@ service cloud.firestore {
       allow read, write: if isAdmin() || (signedIn() && request.auth.uid == uid);
     }
 
-    // Yatak yerleri ve banyo saatleri: boşsa kapılır, sadece sahibi bırakır.
+    // Pasaport fotoğrafı: sadece kişinin kendisi ve admin görür.
+    match /photos/{uid} {
+      allow read: if isAdmin() || (signedIn() && request.auth.uid == uid);
+      allow create, update: if signedIn() && request.auth.uid == uid && isMember()
+        && request.resource.data.img is string && request.resource.data.img.size() < 300000;
+      allow delete: if isAdmin() || (signedIn() && request.auth.uid == uid);
+    }
+
+    // Yatak yerleri: boşsa kapılır, sadece sahibi bırakır.
     match /spots/{id} {
       allow read: if canRead();
       allow create: if isMember() && owns();

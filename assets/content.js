@@ -179,9 +179,8 @@ export const STEPS = [
   { id: "ulasim", t: "Ulaşım", r: "ulasim", d: "Okuldan mı, sonradan mı?", ok: m => m.from === "okul" || (m.from === "sonra" && !!m.late) },
   { id: "film", t: "Film oyu", r: "sinema", d: "En fazla 3 film seç", ok: m => (m.films || []).length > 0 },
   { id: "yemek", t: "Yemek", r: "yemek", d: "Akşam ve kahvaltı tercihi", ok: m => !!m.dinner && (m.stay === "gunubirlik" || !!m.breakfast) },
-  { id: "minibar", t: "Minibar", r: "minibar", d: "Getireceğin bir şey seç", ok: m => (m.bring || []).length > 0 || !!m.bringOther },
+  { id: "minibar", t: "Minibar", r: "yemek", a: "minibar", d: "Getireceğin bir şey seç", ok: m => (m.bring || []).length > 0 || !!m.bringOther },
   { id: "muzik", t: "Müzik", r: "muzik", d: "Şarkı öner ya da oy ver", ok: m => !!(m.flags && m.flags.muzik) },
-  { id: "oyun", t: "Oyun", r: "oyunlar", d: "Bir mini oyunda skor yap", ok: m => !!(m.flags && m.flags.oyun) },
   { id: "lobi", t: "Lobi", r: "lobi", d: "Lobiye bir mesaj yaz", ok: m => !!(m.flags && m.flags.lobi) },
   { id: "kurallar", t: "Kurallar", r: "kurallar", d: "Oku ve onayla", ok: m => !!(m.rulesOk && m.parentsOk) }
 ];

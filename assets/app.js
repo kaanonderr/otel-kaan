@@ -2,9 +2,9 @@
 import { CONFIG } from "./config.js";
 import { connect, DEMO, ops } from "./data.js";
 import { SPOTS, ZONES, floorSVG } from "./floor.js";
-import { GAMES, fmtScore } from "./games.js";
 import { FILMS, GENRES, GENRE_COLORS, DINNER, BREAKFAST, DRINK, BRING, RULES, FAQ, PACK, DEFAULT_TASKS, STEPS, DEFAULT_CFG, COLORS } from "./content.js";
 import { search as imdbSearch, resolveFilm, cachedFilm, isMovie, imdbUrl } from "./imdb.js";
+import { printHTML, passNo, splitName } from "./passport.js";
 
 /* ───────────── yardımcılar ───────────── */
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -32,7 +32,9 @@ const I = {
   food: '<path d="M4 3v8a3 3 0 0 0 6 0V3M7 3v18M17 3c-2 0-3 2.5-3 6s1 5 3 5v7"/>',
   box: '<path d="M3 7l9-4 9 4-9 4z"/><path d="M3 7v10l9 4 9-4V7M12 11v10"/>',
   music: '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
-  game: '<rect x="2" y="7" width="20" height="11" rx="5"/><path d="M7 11v3M5.5 12.5h3"/><circle cx="16" cy="11.5" r=".8"/><circle cx="18" cy="13.5" r=".8"/>',
+  camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
+  print: '<path d="M7 9V3h10v6M7 17H4v-7h16v7h-3"/><rect x="7" y="14" width="10" height="7"/>',
+  qr: '<rect x="4" y="4" width="6" height="6"/><rect x="14" y="4" width="6" height="6"/><rect x="4" y="14" width="6" height="6"/><path d="M14 14h2v2h-2zM18 14h2M14 18h2M18 18h2v2"/>',
   chat: '<path d="M4 5h16v11H9l-5 4z"/>',
   poll: '<path d="M5 20V10M12 20V4M19 20v-7"/>',
   wallet: '<rect x="3" y="6" width="18" height="14" rx="2"/><path d="M3 10h18M16 15h2"/>',
@@ -62,7 +64,8 @@ function toast(msg, kind = "") { const w = $("#toasts"); if (!w) return; const t
 const errMsg = e => { const c = String((e && (e.code || e.message)) || e); if (c.includes("taken")) return "Bu yer az önce başkası tarafından alındı."; if (c.includes("permission")) return "Bu işlem için yetkin yok."; if (c.includes("wrong-password") || c.includes("invalid-credential")) return "E-posta ya da şifre yanlış."; if (c.includes("popup-closed") || c.includes("cancelled-popup")) return "Giriş penceresi kapatıldı."; if (c.includes("unauthorized-domain")) return "Bu adres Firebase'de yetkili değil."; if (c.includes("network")) return "Bağlantı sorunu, tekrar dene."; return "Bir şeyler ters gitti, tekrar dene."; };
 
 /* ───────────── durum ───────────── */
-const S = { user: null, me: null, priv: null, cfg: { ...DEFAULT_CFG }, members: [], spots: [], chat: [], feed: [], polls: [], songs: [], ideas: [], films: [], scores: [], expenses: [], tasks: [], invites: [], live: false, kicked: false };
+const S = { user: null, me: null, priv: null, cfg: { ...DEFAULT_CFG }, members: [], spots: [], chat: [], feed: [], polls: [], songs: [], ideas: [], films: [], photos: [], photo: null, expenses: [], tasks: [], invites: [], live: false, kicked: false };
+let stepAt = null, pendingAnchor = null;
 let joining = false, api = null, unsubs = [], beat = null, raf = 0, dirty = false, feedSeen = null, cleanup = null, lastRoute = null, sheetOpen = false;
 
 const uid = () => S.user && S.user.uid;
@@ -147,7 +150,9 @@ function startLive() {
   w("config/main", "cfgRaw", v => { S.cfg = { ...DEFAULT_CFG, ...(v || {}) }; });
   w("members", "members", () => { const m = S.members.find(x => x.id === uid()); if (m) S.me = m; else if (S.me) kicked(); });
   w("private/" + uid(), "priv");
-  ["spots", "chat", "polls", "songs", "ideas", "films", "scores", "expenses", "tasks"].forEach(k => w(k, k));
+  ["spots", "chat", "polls", "songs", "ideas", "films", "expenses", "tasks"].forEach(k => w(k, k));
+  w("photos/" + uid(), "photo");
+  if (isAdmin()) w("photos", "photos");
   w("feed", "feed", onFeed);
   if (isAdmin()) w("invites", "invites");
   heartbeat(); beat = setInterval(heartbeat, 60000);
@@ -165,24 +170,24 @@ function onFeed(list) {
 const NAV = [
   ["Genel", [["", "Ana sayfa", "home"], ["pasaport", "Pasaport", "pass"], ["misafirler", "Misafirler", "users"], ["program", "Program", "clock"]]],
   ["Konaklama", [["plan", "Kat planı", "map", "yer"], ["ulasim", "Ulaşım", "bus", "ulasim"], ["kurallar", "Kurallar", "shield", "kurallar"]]],
-  ["Etkinlik", [["sinema", "Sinema", "film", "film"], ["yemek", "Yemek", "food", "yemek"], ["minibar", "Minibar", "box", "minibar"], ["muzik", "Müzik", "music", "muzik"], ["oyunlar", "Oyunlar", "game", "oyun"], ["lobi", "Lobi", "chat", "lobi"], ["anketler", "Anketler", "poll"]]],
+  ["Etkinlik", [["sinema", "Sinema", "film", "film"], ["yemek", "Yemek", "food", "yemek"], ["muzik", "Müzik", "music", "muzik"], ["lobi", "Lobi", "chat", "lobi"], ["anketler", "Anketler", "poll"]]],
   ["Ortak", [["masraf", "Masraf defteri", "wallet"], ["gorevler", "Görevler ve bavul", "tasks"]]],
   ["Hesap", [["profil", "Profil", "user", "profil"], ["admin", "Yönetim", "cog"]]]
 ];
-const routeOf = () => (location.hash.replace(/^#\/?/, "").split("?")[0] || "");
+const routeOf = () => { const r = location.hash.replace(/^#\/?/, "").split("?")[0] || ""; return r === "minibar" ? "yemek" : r; };
 // Yazı yazılan bir alan odaktaysa ekranı yeniden çizme (seçim kutuları sayılmaz).
 const typing = () => { const a = document.activeElement; if (!a || !a.closest || !a.closest("#main")) return false; if (a.tagName === "TEXTAREA" || a.tagName === "SELECT") return true; return a.tagName === "INPUT" && !/^(radio|checkbox|button|submit|range|color|hidden)$/.test(a.type); };
 function schedule() { if (raf) return; raf = requestAnimationFrame(() => { raf = 0; chrome(); const v = VIEWS[routeOf()]; if (v && v.live && lastRoute === routeOf()) { v.live($("#main")); return; } if (typing()) { dirty = true; return; } renderView(); }); }
 
 function render(full) {
   const r = routeOf();
-  if (!S.user || !S.me) { stopViewCleanup(); lastRoute = null; $("#app").innerHTML = r === "admin" ? adminLogin() : landing(); bindLanding(); return; }
+  if (!S.user || !S.me) { stopViewCleanup(); lastRoute = null; $("#app").innerHTML = r === "admin" || r.startsWith("giris/") ? adminLogin() : landing(); bindLanding(); return; }
   if (!$("#main")) shell();
   chrome(); renderView();
 }
 
 function shell() {
-  $("#app").innerHTML = `<div class="shell"><aside class="side" id="side"></aside><div><header class="top" id="top"></header><main class="main" id="main" tabindex="-1"></main></div></div><nav class="tabbar" id="tabbar" aria-label="Hızlı menü"></nav><div class="sheet" id="sheet" hidden></div>`;
+  $("#app").innerHTML = `<div class="shell"><aside class="side" id="side"></aside><div><header class="top" id="top"></header><div class="stepbar" id="stepbar" hidden></div><main class="main" id="main" tabindex="-1"></main></div></div><nav class="tabbar" id="tabbar" aria-label="Hızlı menü"></nav><div class="sheet" id="sheet" hidden></div>`;
 }
 
 function navHTML() {
@@ -205,6 +210,7 @@ function chrome() {
   const r = routeOf(), unread = S.chat.filter(c => c.at > store.get("ok-lobi-seen", 0) && c.uid !== uid()).length;
   const t = (k, label, icn, extra = "") => `<a href="#/${k}" class="${r === k ? "on" : ""}">${ic(icn)}<span>${label}</span>${extra}</a>`;
   $("#tabbar").innerHTML = t("", "Ana", "home") + t("pasaport", "Pasaport", "pass") + t("plan", "Plan", "map") + t("lobi", "Lobi", "chat", unread && r !== "lobi" ? `<span class="cnt">${unread}</span>` : "") + `<button type="button" data-act="sheet">${ic("menu")}<span>Menü</span></button>`;
+  const sb = $("#stepbar"); if (sb) { const h = stepBarHTML(); sb.hidden = !h; if (sb.innerHTML !== h) sb.innerHTML = h; const tp = $("#top"); if (tp) document.documentElement.style.setProperty("--toph", tp.offsetHeight + "px"); }
   if (sheetOpen) $("#sheet").innerHTML = `<div class="in2"><div class="row" style="justify-content:space-between;padding:0 6px 6px"><b>Tüm bölümler</b><button class="btn gh sm" data-act="sheet" aria-label="Kapat">${ic("x")}</button></div><nav class="nav">${navHTML()}</nav></div>`;
 }
 const logo = () => `<span class="logo">K</span>`;
@@ -213,7 +219,7 @@ function sheet(open) { sheetOpen = open; const s = $("#sheet"); if (!s) return; 
 
 function stopViewCleanup() { if (cleanup) { try { cleanup(); } catch (e) {} cleanup = null; } }
 function renderView() {
-  const r = routeOf(), v = VIEWS[r] || VIEWS[""], main = $("#main"); if (!main) return;
+  const r = routeOf(), v = VIEWS[r] || (r.startsWith("giris/") ? VIEWS.giris : VIEWS[""]), main = $("#main"); if (!main) return;
   const changed = lastRoute !== r;
   if (changed) stopViewCleanup();
   if (r === "admin" && !isAdmin()) { main.innerHTML = `<div class="card"><h3>Yönetim</h3><p class="mut" style="margin-top:6px">Bu bölüm sadece ev sahibine açık.</p><a class="btn gh" style="margin-top:14px" href="#/">Ana sayfaya dön</a></div>`; lastRoute = r; return; }
@@ -221,6 +227,7 @@ function renderView() {
   main.innerHTML = (S.cfg.notice ? `<div class="notice">${ic("bolt")}<span>${esc(S.cfg.notice)}</span></div>` : "") + v.html();
   if (v.mount) { const c = v.mount(main); if (c && changed) cleanup = c; }
   if (changed) { scrollTo(0, 0); lastRoute = r; if (r === "lobi") store.set("ok-lobi-seen", Date.now()); } else scrollTo(0, y);
+  if (pendingAnchor) applyAnchor();
   document.title = `${v.t} · ${CONFIG.brand}`;
 }
 
@@ -241,7 +248,7 @@ function cdHTML() {
   return [[Math.floor(s / 86400), "gün"], [Math.floor(s % 86400 / 3600), "saat"], [Math.floor(s % 3600 / 60), "dakika"]].map(([v, u]) => `<div><b>${v}</b><span>${u}</span></div>`).join("");
 }
 function landing() {
-  const feats = [["map", "Kat planı", "Yatacağın yeri plandan kendin seç"], ["bus", "Okuldan transfer", "Okul çıkışı grup halinde"], ["film", "Sinema oylaması", "Gecenin filmini birlikte seçin"], ["game", "Mini oyunlar", "Liderlik tablosunda yerini al"], ["chat", "Canlı lobi", "Herkes burada, gerçek zamanlı"], ["wallet", "Masraf defteri", "Kim kime ne kadar borçlu, otomatik"]];
+  const feats = [["map", "Kat planı", "Yatacağın yeri plandan kendin seç"], ["bus", "Okuldan transfer", "Okul çıkışı grup halinde"], ["film", "Sinema oylaması", "Gecenin filmini birlikte seçin"], ["music", "Ortak çalma listesi", "Şarkı öner, sıradakini oyla"], ["chat", "Canlı lobi", "Herkes burada, gerçek zamanlı"], ["wallet", "Masraf defteri", "Kim kime ne kadar borçlu, otomatik"]];
   const k = S.kicked;
   return `<div class="land"><section class="l">
   <a class="brand" href="#/">${logo()}<div><b>${esc(CONFIG.brand)}</b><small>Davetli misafirler için</small></div></a>
@@ -280,7 +287,7 @@ async function joinSubmit(e) {
     await api.set("members/" + u.uid, blankMember(name, cls, code));
     S.user = u; S.me = await api.get("members/" + u.uid);
     joining = false; startLive(); location.hash = "#/pasaport"; render(true);
-    setTimeout(() => feed("otele giriş yaptı", "join"), 400);
+    setTimeout(() => feed("siteye katıldı", "join"), 400);
   } catch (err) { console.warn(err); joining = false; er.textContent = errMsg(err); btn.disabled = false; }
 }
 function adminLogin() {
@@ -296,7 +303,7 @@ function adminLogin() {
 async function adminSubmit(e) {
   e.preventDefault(); const fd = new FormData(e.target), er = $("#aerr"), btn = e.target.querySelector("button");
   btn.disabled = true; er.textContent = "";
-  try { const u = await api.adminLogin("admin@demo", String(fd.get("pw") || "")); if (!u) return; if (!u.isAdmin) { er.textContent = "Bu hesap yönetici değil."; await api.logout(); btn.disabled = false; return; } location.hash = "#/admin"; }
+  try { const u = await api.adminLogin("admin@demo", String(fd.get("pw") || "")); if (!u) return; if (!u.isAdmin) { er.textContent = "Bu hesap yönetici değil."; await api.logout(); btn.disabled = false; return; } if (!routeOf().startsWith("giris/")) location.hash = "#/admin"; }
   catch (err) { er.textContent = errMsg(err); btn.disabled = false; }
 }
 
@@ -320,7 +327,7 @@ VIEWS[""] = {
     else cta = `<a class="btn" href="#/pasaport">Rezervasyonu gönder ${ic("arrow")}</a>`;
     const tf = S.cfg.taxiFare ? `${TL(pledged())} / ${TL(taxiTotal())}` : TL(pledged());
     return `<div class="hero"><div class="row"><div style="flex:1;min-width:240px"><p class="mut small" style="font-weight:700">${esc(CONFIG.brand)} · 25–26 Aralık</p><h1 style="margin-top:6px">Merhaba, ${esc(me.name.split(" ")[0])}.</h1>
-      <p class="mut" style="margin-top:8px;max-width:52ch">${me.host ? "Rezervasyonları onaylayıp evi hazırlarken misafirlerin burada her şeyi birlikte seçiyor." : me.status === "approved" ? "Yerin ayrıldı. Program, sohbet ve oyunlar seni bekliyor." : `Rezervasyonunun tamamlanması için ${required().length} adımın hepsini bitirmen gerekiyor.`}</p>
+      <p class="mut" style="margin-top:8px;max-width:52ch">${me.host ? "Rezervasyonları onaylayıp evi hazırlarken misafirlerin burada her şeyi birlikte seçiyor." : me.status === "approved" ? "Yerin ayrıldı. Program, sinema ve lobi seni bekliyor." : `Rezervasyonunun tamamlanması için ${required().length} adımın hepsini bitirmen gerekiyor.`}</p>
       <div class="row" style="margin-top:18px">${cta}</div></div>
       <div class="bigring" style="--p:${p}"><div><span><b>${p}%</b><br><small>pasaport</small></span></div></div></div></div>
     <div class="stats" style="margin-top:16px">
@@ -343,125 +350,92 @@ function feedList(n) {
   return `<div class="feed">${l.map(f => `<div class="fi">${av(f, "sm")}<div><p><b>${esc(f.name)}</b> ${esc(f.text)}</p><small>${ago(f.at)}</small></div></div>`).join("")}</div>`;
 }
 
-/* Pasaport · hızlı akış: adımlar tek kartta, sırayla */
-let wizAt = null, wizGameStop = null, wizSig = "", wizShown = "";
-const QUICK = ["Selam herkese 👋", "Cuma görüşürüz!", "Ben geliyorum", "Pizza ekibi burada", "Film önerisi olan?"];
-function wizCur() {
-  const req = required(), me = S.me;
-  if (wizAt && wizAt !== "_end") { const s = req.find(x => x.id === wizAt); if (s) return s; }
-  if (wizAt === "_end" && req.every(s => s.ok(me))) return null;
-  return req.find(s => !s.ok(me)) || null;
+/* Pasaport */
+const dmyT = t => { const d = new Date(t); return `${String(d.getDate()).padStart(2, "0")}.${String(d.getMonth() + 1).padStart(2, "0")}.${d.getFullYear()}`; };
+const clock = t => new Date(t).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" });
+const bedLabel = m => { const s = SPOTS.find(x => x.id === m.spot); return m.stay === "gunubirlik" ? "Günübirlik" : s ? `${s.id} · ${s.name}` : "Seçilmedi"; };
+const myPhoto = () => (S.photo && S.photo.img) || "";
+// Sitedeki dijital pasaport: onay ve giriş damgaları burada görünür.
+function dpassHTML(m, photo) {
+  const { sur, given } = splitName(m.name);
+  const stamps = [m.status === "approved" ? `<span class="dstamp ok">VİZE<br><b>ONAYLANDI</b><small>${m.approvedAt ? dmyT(m.approvedAt) : ""}</small></span>` : "", m.checkin ? `<span class="dstamp in">GİRİŞ<br><b>${clock(m.checkin)}</b><small>${dmyT(m.checkin)}</small></span>` : ""].join("");
+  return `<div class="dpass"><div class="dp-h"><b>${esc(CONFIG.brand.toLocaleUpperCase("tr"))}</b><span>MİSAFİR PASAPORTU</span></div>
+    <div class="dp-b"><div class="dp-ph">${photo ? `<img src="${esc(photo)}" alt="">` : `<span style="--c:${okColor(m.color)}">${esc(initial(m.name))}</span>`}</div>
+    <dl><dt>Pasaport no</dt><dd class="no">${passNo(m.id)}</dd><dt>Soyadı</dt><dd>${esc(sur.toLocaleUpperCase("tr"))}</dd><dt>Adı</dt><dd>${esc((given || "—").toLocaleUpperCase("tr"))}</dd><dt>Sınıfı</dt><dd>${esc(m.cls || "—")}</dd><dt>Yatak</dt><dd>${esc(bedLabel(m))}</dd></dl></div>
+    ${stamps ? `<div class="dp-st">${stamps}</div>` : ""}</div>`;
 }
-function wizGo(id) { wizAt = id; renderView(); const w = $("#wiz"); if (w && w.getBoundingClientRect().top < 60) w.scrollIntoView({ block: "start", behavior: "smooth" }); }
-function wizNext() {
-  const req = required(), me = S.me, cur = wizCur(), i = cur ? req.indexOf(cur) : -1;
-  const nx = [...req.slice(i + 1), ...req.slice(0, Math.max(i, 0))].find(s => !s.ok(me));
-  wizGo(nx ? nx.id : "_end");
-}
-// Tek seçimlik adımlar tamamlanınca kendiliğinden sıradakine geçer.
-function wizAuto(id, delay = 550) { setTimeout(() => { if (routeOf() !== "pasaport" || typing()) return; const cur = wizCur(); if (cur && cur.id === id && cur.ok(S.me)) wizNext(); }, delay); }
-const WIZ_HINT = {
-  profil: "Adın ve sınıfın herkese böyle görünür.",
-  yer: "Boş bir yere dokun, yerin anında ayrılır.",
-  ulasim: "Okuldan grupla mı çıkıyorsun, sonradan mı geliyorsun?",
-  film: "En fazla 3 film seç. Kararsızsan rastgele seçtir.",
-  yemek: "Listede yoksa “Kendin yaz” ile ekle.",
-  minibar: "Getirebileceğin bir ya da birkaç şey seç.",
-  muzik: "Kuyruktaki bir şarkıya oy ver ya da kendi şarkını ekle.",
-  oyun: "Ekran turuncu olunca dokun; 5 tur yeter.",
-  lobi: "Hazır mesajlardan birine dokunman yeterli.",
-  kurallar: "Kısaca oku, iki kutuyu işaretle."
-};
-const bigOpt = (name, value, title, sub, on) => `<label class="bigopt"><input type="radio" name="${name}" value="${esc(value)}"${on ? " checked" : ""}><span><b>${esc(title)}</b><small>${esc(sub)}</small></span></label>`;
-const WIZ = {
-  profil: me => `<form data-sub="profile"><div class="grid2"><label class="field">Ad soyad<input name="name" maxlength="32" value="${esc(me.name)}" required></label><label class="field">Sınıf / şube<input name="cls" maxlength="10" value="${esc(me.cls || "")}" required></label></div><input type="hidden" name="color" value="${esc(me.color)}"><button class="btn gh sm" style="margin-top:12px" type="submit">Kaydet</button></form>`,
-  yer: me => {
-    const sm = spotMap(), off = new Set(S.cfg.spotsOff || []), day = me.stay === "gunubirlik";
-    return `<div class="wspots">${SPOTS.map(s => { const t = sm.get(s.id), mine = t && t.uid === uid(), dis = day || (t && !mine) || off.has(s.id); return `<button type="button" class="wspot${mine ? " mine" : t ? " taken" : ""}" data-act="wizSpot" data-id="${s.id}"${dis ? " disabled" : ""}><b>${s.id}</b><span>${esc(s.name)}</span><small>${mine ? "Senin yerin" : t ? esc(t.name) : off.has(s.id) ? "Kapalı" : "Boş"}</small></button>`; }).join("")}</div>
-      <div class="row" style="margin-top:12px"><a class="btn gh sm" href="#/plan">${ic("map")} Planda gör</a>${day ? `<span class="badge ok">Günübirlik kalıyorsun</span><button class="btn gh sm" data-act="stay" data-v="gece">Gece kalacağım</button>` : `<button class="btn gh sm" data-act="stay" data-v="gunubirlik">Günübirlik kalacağım</button>`}</div>`;
-  },
-  ulasim: me => `<div class="bigopts" data-chg="tr">${bigOpt("from", "okul", "Okuldan birlikte çıkıyorum", "Son zilden sonra grupla yola çıkıyoruz", me.from === "okul")}${bigOpt("from", "sonra", "Sonradan geleceğim", "Geleceğin saati yazarsın", me.from === "sonra")}</div>
-    ${me.from === "sonra" ? `<label class="field" data-chg="tr" style="max-width:220px">Kaçta gelirsin?<input type="time" name="late" value="${esc(me.late || "")}"></label>` : ""}`,
-  film: me => {
-    const mine = me.films || [], order = [...allFilms()].sort((a, b) => (mine.includes(b.id) - mine.includes(a.id)) || (filmVotes(b.id) - filmVotes(a.id)));
-    return `<div class="row" style="justify-content:space-between"><span class="badge${mine.length ? " ok" : ""}">${mine.length} / 3 seçildi</span><div class="row"><button type="button" class="btn gh sm" data-act="wizRandomFilm">${ic("dice")} Rastgele seç</button><a class="btn gh sm" href="#/sinema">${ic("search")} IMDb'de ara</a></div></div>
-      <div class="chips" style="margin-top:12px" data-chg="films">${order.slice(0, 20).map(f => chip("films", f.id, `${f.t}${f.y ? " · " + f.y : ""}`, "checkbox", mine.includes(f.id))).join("")}</div>`;
-  },
-  yemek: me => `<form data-chg="food" onsubmit="return false">${foodForm(me, false)}</form>`,
-  minibar: me => `<div class="chips" data-chg="bring">${BRING.map(b => chip("bring", b.id, b.t, "checkbox", (me.bring || []).includes(b.id))).join("")}</div><label class="field" data-chg="bring">Listede yoksa yaz<input name="bringOther" maxlength="60" value="${esc(me.bringOther || "")}" placeholder="Örn. mısır patlatma makinesi"></label>`,
-  muzik: () => {
-    const top = [...S.songs].filter(s => !s.played).sort((a, b) => (b.votes || []).length - (a.votes || []).length).slice(0, 4);
-    return `${top.length ? `<div class="list">${top.map(s => { const v = s.votes || [], on = v.includes(uid()); return `<div class="li"><div class="grow"><b>${esc(s.title)}</b><small>${esc(s.artist || "")} · ${esc(s.name)}</small></div><button class="btn ${on ? "" : "gh"} sm" data-act="vote" data-c="songs" data-id="${esc(s.id)}">${ic("up")} ${v.length}</button></div>`; }).join("")}</div>` : ""}
-      <form data-sub="song" class="wrow" style="margin-top:12px"><input class="in" name="title" maxlength="80" placeholder="Şarkı adı" required><input class="in" name="artist" maxlength="60" placeholder="Sanatçı"><button class="btn" type="submit">${ic("plus")} Ekle</button></form>`;
-  },
-  oyun: () => `<div id="wizgame"></div>`,
-  lobi: () => `<div class="chips">${QUICK.map(t => `<button type="button" class="qmsg" data-act="quickMsg" data-t="${esc(t)}">${esc(t)}</button>`).join("")}</div><form class="compose wcompose" data-sub="chat" style="margin-top:12px"><input class="in" name="text" maxlength="300" placeholder="Ya da kendin yaz…" autocomplete="off" aria-label="Mesaj"><button class="btn" type="submit" aria-label="Gönder">${ic("send")}</button></form>`,
-  kurallar: me => `<ol class="wrules">${RULES.map(r => `<li><b>${esc(r[0])}.</b> ${esc(r[1])}</li>`).join("")}</ol>
-    <div data-chg="rules" class="wchecks"><label class="check"><input type="checkbox" name="rulesOk"${me.rulesOk ? " checked" : ""}><span>Kuralları okudum, uyacağım.</span></label><label class="check"><input type="checkbox" name="parentsOk"${me.parentsOk ? " checked" : ""}><span>Ailem bu gece burada kalacağımı biliyor.</span></label></div>
-    <p class="small mut" style="margin-top:8px">Alerji ya da ${esc(CONFIG.host)}'a not için <a href="#/kurallar">Kurallar</a> sayfası.</p>`
-};
-const SIGS = {
-  profil: m => [m.name, m.cls],
-  yer: m => [m.spot, m.stay, S.spots.map(s => s.id + s.uid).join(), (S.cfg.spotsOff || []).join()],
-  ulasim: m => [m.from, m.late],
-  film: m => [(m.films || []).join(), S.films.length],
-  yemek: m => [m.dinner, m.breakfast, m.drink, m.stay],
-  minibar: m => [(m.bring || []).join(), m.bringOther],
-  muzik: m => [m.flags && m.flags.muzik, S.songs.map(s => s.id + (s.votes || []).length).join()],
-  oyun: m => [m.flags && m.flags.oyun],
-  lobi: m => [m.flags && m.flags.lobi],
-  kurallar: m => [m.rulesOk, m.parentsOk]
-};
-const wizSigNow = () => { const me = S.me, cur = wizCur(); return JSON.stringify([cur && cur.id, cur && SIGS[cur.id] ? SIGS[cur.id](me) : 0, required().map(s => s.ok(me) ? 1 : 0).join(""), me.status, S.cfg.resOpen]); };
-
-function wizHTML() {
-  const me = S.me, req = required(), cur = wizCur(); wizAt = cur ? cur.id : "_end";
-  const done = req.filter(s => s.ok(me)).length, i = cur ? req.indexOf(cur) : req.length, st = me.status;
-  const enter = (cur ? cur.id : "_end") !== wizShown ? " enter" : ""; wizShown = cur ? cur.id : "_end";
-  const dots = `<div class="wdots" role="list">${req.map(s => `<button type="button" role="listitem" class="${s.ok(me) ? "ok" : ""}${cur && s.id === cur.id ? " on" : ""}" data-act="wizJump" data-id="${s.id}" title="${esc(s.t)}" aria-label="${esc(s.t)}${s.ok(me) ? " (tamam)" : ""}"></button>`).join("")}</div>`;
-  const top = `<div class="wtop"><div class="row" style="justify-content:space-between"><b class="wcount">${cur ? `Adım ${i + 1} / ${req.length}` : "Pasaport tamam"}</b><span class="badge ${st === "approved" ? "ok" : st === "pending" ? "warn" : "acc"}">${done} / ${req.length} tamam</span></div>${dots}<div class="meter"><i style="width:${req.length ? done / req.length * 100 : 100}%"></i></div></div>`;
-  if (!cur) {
-    const body = st === "approved" ? `<h2>Rezervasyonun onaylandı</h2><p class="mut">Yerin hazır. Program, lobi ve oyunlar seni bekliyor.</p><div class="row" style="margin-top:14px"><a class="btn" href="#/program">Programa bak</a><a class="btn gh" href="#/lobi">Lobiye git</a></div>`
-      : st === "pending" ? `<h2>Gönderildi</h2><p class="mut">${esc(CONFIG.host)} onaylayınca burada ve ana sayfada görünür. Bu arada seçimlerini değiştirebilirsin.</p>`
-      : `<h2>Hepsi tamam</h2><p class="mut">Son adım: rezervasyonunu gönder. ${esc(CONFIG.host)} onaylayınca kesinleşir.</p>${S.cfg.resOpen === false ? `<p class="small" style="color:var(--warn);margin-top:10px">Rezervasyonlar şu an kapalı.</p>` : `<button class="btn wbtn" data-act="submitRes" style="margin-top:16px">Rezervasyonu gönder ${ic("arrow")}</button>`}`;
-    return `<div class="card wiz" id="wiz">${top}<div class="wbody wdone${enter}"><span class="wok">${ic("check")}</span>${body}</div></div>`;
-  }
-  const ok = cur.ok(me);
-  return `<div class="card wiz" id="wiz">${top}
-    <div class="wbody${enter}" data-step="${cur.id}"><div class="row" style="justify-content:space-between;align-items:flex-start"><div><h2>${esc(cur.t)}</h2><p class="mut small" style="margin-top:4px">${esc(WIZ_HINT[cur.id] || cur.d)}</p></div>${ok ? `<span class="badge ok">${ic("check")} Tamam</span>` : ""}</div><div style="margin-top:16px">${(WIZ[cur.id] || (() => `<a class="btn gh" href="#/${cur.r}">Bölüme git</a>`))(me)}</div></div>
-    <div class="wfoot"><button class="btn gh sm" data-act="wizBack"${i === 0 ? " disabled" : ""}>Geri</button><span class="sp"></span>${ok ? "" : `<button class="btn gh sm" data-act="wizNext">Sonra yap</button>`}<button class="btn" data-act="wizNext"${ok ? "" : " disabled"}>${i === req.length - 1 ? "Bitir" : "Devam"} ${ic("arrow")}</button></div></div>`;
-}
-
 VIEWS.pasaport = {
   t: "Pasaport",
   html() {
-    const me = S.me, req = required();
-    if (me.host) return head("Pasaport", "Ev sahibi olarak pasaporta gerek yok. Misafirlerin ilerlemesini Yönetim panelinden takip edebilirsin.") + `<a class="btn" href="#/admin">Yönetim paneli</a>`;
-    if (lastRoute !== "pasaport") wizAt = null;
-    const w = wizHTML(); wizSig = wizSigNow();
-    return head("Pasaport", "Adımları sırayla geç; her biri birkaç saniye sürer. Hepsi bitince rezervasyonunu gönderirsin.", `<span class="badge ${me.status === "approved" ? "ok" : me.status === "pending" ? "warn" : "acc"}">${statusLabel(me)}</span>`) + w +
-      `<details class="allsteps" style="margin-top:18px"><summary>Tüm adımlar ve bölümler</summary><div class="steps" style="margin-top:12px">${req.map((s, i) => { const d = s.ok(me); return `<a class="step${d ? " done" : ""}" href="#/${s.r}"><div class="row"><span class="num">${d ? ic("check") : i + 1}</span>${d ? `<span class="badge ok">Tamam</span>` : `<span class="badge acc">Yapılacak</span>`}</div><div><h3>${esc(s.t)}</h3><p>${esc(s.d)}</p></div></a>`; }).join("")}</div></details>`;
-  },
-  mount(main) {
-    if (wizGameStop) { wizGameStop(); wizGameStop = null; }
-    const el = $("#wizgame", main); if (el) { const g = GAMES[0]; wizGameStop = g.mount(el, v => saveScore(g, v)); }
-    return () => { if (wizGameStop) wizGameStop(); wizGameStop = null; };
-  },
-  live() { if (S.me.host) return; if (wizSigNow() === wizSig) return; if (typing()) { dirty = true; return; } renderView(); }
+    const me = S.me, req = required(), done = req.filter(s => s.ok(me)).length, all = done === req.length;
+    const st = me.status, pend = st === "pending", ok = st === "approved";
+    if (me.host) return head("Pasaport", "Ev sahibi olarak pasaporta gerek yok. Misafirlerin ilerlemesini ve pasaport çıktılarını Yönetim panelinde bulursun.") + `<a class="btn" href="#/admin">Yönetim paneli</a>`;
+    const photo = myPhoto();
+    return head("Pasaport", "Rezervasyonun, aşağıdaki adımların hepsi tamamlanınca gönderilebilir. Üstteki “İlerle” tuşu seni sıradaki adıma götürür.", `<span class="badge ${ok ? "ok" : pend ? "warn" : "acc"}">${statusLabel(me)}</span>`) +
+      `<div class="card"><div class="row" style="justify-content:space-between"><div><h3>${done} / ${req.length} adım tamam</h3><p class="mut small">${all ? "Hepsi tamam, gönderebilirsin." : `${req.length - done} adım kaldı.`}</p></div>
+      ${ok ? `<span class="badge ok">${ic("check")} Onaylandı</span>` : pend ? `<span class="badge warn">${esc(CONFIG.host)}'ın onayını bekliyor</span>` : `<button class="btn" data-act="submitRes"${all && S.cfg.resOpen !== false ? "" : " disabled"}>Rezervasyonu gönder</button>`}</div>
+      <div class="meter" style="margin-top:14px"><i style="width:${req.length ? done / req.length * 100 : 100}%"></i></div>
+      <div class="status"><div class="${st === "draft" ? "on" : "done"}">1 · Adımlar</div><div class="${pend ? "on" : ok ? "done" : ""}">2 · Gönderildi</div><div class="${ok ? "on" : ""}">3 · Onaylandı</div></div>
+      ${S.cfg.resOpen === false && st === "draft" ? `<p class="small" style="color:var(--warn)">Rezervasyonlar şu an kapalı.</p>` : ""}</div>
+      <div class="steps" style="margin-top:16px">${req.map((s, i) => { const d = s.ok(me); return `<a class="step${d ? " done" : ""}" href="#/${s.r}" data-act="goStep" data-id="${s.id}"><div class="row"><span class="num">${d ? ic("check") : i + 1}</span>${d ? `<span class="badge ok">Tamam</span>` : `<span class="badge acc">Yapılacak</span>`}</div><div><h3>${esc(s.t)}</h3><p>${esc(s.d)}</p></div></a>`; }).join("")}</div>
+      ${STEPS.filter(s => !req.includes(s)).length ? `<h3 style="margin:24px 0 10px">İsteğe bağlı</h3><div class="steps">${STEPS.filter(s => !req.includes(s)).map(s => `<a class="step${s.ok(me) ? " done" : ""}" href="#/${s.r}" data-act="goStep" data-id="${s.id}"><h3>${esc(s.t)}</h3><p>${esc(s.d)}</p></a>`).join("")}</div>` : ""}
+      <div class="grid2 ppgrid" style="margin-top:22px">${dpassHTML(me, photo)}
+        <div class="card"><h3>${ic("camera")} Pasaport fotoğrafı</h3><p class="mut small" style="margin-top:6px">İsteğe bağlı. Vesikalık gibi, yüzün ortada olsun. Fotoğrafını sadece sen ve ${esc(CONFIG.host)} görür.</p>
+          <div class="row" style="margin-top:14px"><label class="btn${photo ? " gh" : ""} sm filebtn">${ic("camera")} ${photo ? "Değiştir" : "Fotoğraf seç"}<input type="file" accept="image/*" data-chg="photo"></label>${photo ? `<button class="btn gh sm" data-act="photoDel">${ic("trash")} Kaldır</button>` : ""}</div></div></div>`;
+  }
 };
-ACT.wizNext = () => wizNext();
-ACT.wizBack = () => { const req = required(), cur = wizCur(), i = cur ? req.indexOf(cur) : req.length; if (i > 0) wizGo(req[i - 1].id); };
-ACT.wizJump = b => wizGo(b.dataset.id);
-ACT.wizSpot = async b => { const id = b.dataset.id, t = spotMap().get(id); if (t && t.uid === uid()) { wizAuto("yer", 0); return; } await claimSpot(id); wizAuto("yer"); };
-ACT.wizRandomFilm = async () => {
-  const mine = S.me.films || []; if (mine.length >= 3) { toast("Zaten 3 film seçtin."); return; }
-  const pool = allFilms().filter(f => !mine.includes(f.id)), f = pool[Math.floor(Math.random() * pool.length)]; if (!f) return;
-  if (await patchMe({ films: [...mine, f.id] })) { toast("Rastgele seçildi: " + f.t); if (!mine.length) feed("film oylamasına katıldı", "film"); }
+// Fotoğrafı 3:4 vesikalık oranına kırp, küçült (≈40 KB).
+async function toPassPhoto(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const im = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+    const W = 360, H = 480; let sw = im.naturalWidth, sh = im.naturalHeight, sx = 0, sy = 0;
+    if (sw / sh > W / H) { const nw = sh * W / H; sx = (sw - nw) / 2; sw = nw; } else { const nh = sw * H / W; sy = (sh - nh) * 0.3; sh = nh; }
+    const c = document.createElement("canvas"); c.width = W; c.height = H; const x = c.getContext("2d");
+    x.fillStyle = "#fff"; x.fillRect(0, 0, W, H); x.drawImage(im, sx, sy, sw, sh, 0, 0, W, H);
+    return c.toDataURL("image/jpeg", 0.82);
+  } finally { URL.revokeObjectURL(url); }
+}
+CHG.photo = async el => {
+  const f = el.files && el.files[0]; el.value = ""; if (!f) return;
+  if (!/^image\//.test(f.type)) { toast("Bir fotoğraf dosyası seç."); return; }
+  try { const img = await toPassPhoto(f); await api.set("photos/" + uid(), { uid: uid(), img, at: Date.now() }); await patchMe({ photo: true }, true); toast("Fotoğrafın eklendi."); }
+  catch (e) { toast(e && e.type === "error" ? "Bu fotoğraf açılamadı; başka bir tane dene." : errMsg(e)); }
 };
-ACT.quickMsg = async b => {
-  if (Date.now() - lastSend < 1200) return; lastSend = Date.now();
-  try { await api.add("chat", { uid: uid(), name: S.me.name, color: S.me.color, text: String(b.dataset.t).slice(0, 300), at: Date.now() }); await flag("lobi"); toast("Mesajın lobiye gitti."); wizAuto("lobi", 300); } catch (e) { toast(errMsg(e)); }
-};
+ACT.photoDel = async b => { if (!confirmTwice(b, "Emin misin?")) return; try { await api.del("photos/" + uid()); await patchMe({ photo: false }, true); toast("Fotoğraf kaldırıldı."); } catch (e) { toast(errMsg(e)); } };
+
+/* İlerle çubuğu: hangi sayfadaysan, seni sıradaki eksik adıma götürür. */
+function curStep() {
+  const r = routeOf(), req = required();
+  if (stepAt) { const s = req.find(x => x.id === stepAt); if (s && s.r === r) return s; }
+  return req.find(s => s.r === r && !s.ok(S.me)) || req.find(s => s.r === r) || null;
+}
+function nextStepAfter(cur) {
+  const req = required(), i = cur ? req.indexOf(cur) : -1;
+  return [...req.slice(i + 1), ...req.slice(0, Math.max(i, 0))].find(s => !s.ok(S.me)) || null;
+}
+function goStep(s) {
+  stepAt = s.id; pendingAnchor = s.a || "top";
+  if (routeOf() === s.r && location.hash.replace(/^#\/?/, "").split("?")[0] === s.r) { applyAnchor(); chrome(); }
+  else location.hash = "#/" + s.r;
+}
+function applyAnchor() {
+  const a = pendingAnchor; pendingAnchor = null; if (!a) return;
+  const el = a === "top" ? null : document.getElementById(a);
+  if (el) el.scrollIntoView({ block: "start" }); else scrollTo(0, 0);
+}
+function stepBarHTML() {
+  const me = S.me; if (!me || me.host || me.status !== "draft") return "";
+  const req = required(); if (!req.length) return "";
+  const done = req.filter(s => s.ok(me)).length, cur = curStep(), nx = nextStepAfter(cur), all = done === req.length;
+  const now = cur ? `<div class="sb-now${cur.ok(me) ? " ok" : ""}">${cur.ok(me) ? ic("check") : `<i class="sb-dot"></i>`}<span><b>${esc(cur.t)}</b><small>${cur.ok(me) ? "Bu adım tamam" : esc(cur.d)}</small></span></div>`
+    : `<div class="sb-now"><span><b>Pasaport</b><small>${all ? "Hepsi tamam" : `${req.length - done} adım kaldı`}</small></span></div>`;
+  const btn = all ? (routeOf() === "pasaport" ? "" : `<a class="btn sm" href="#/pasaport">Gönder ${ic("arrow")}</a>`)
+    : nx ? `<button type="button" class="btn sm" data-act="ilerle">İlerle <span class="sb-nx">· ${esc(nx.t)}</span> ${ic("arrow")}</button>` : "";
+  return `<div class="sb-in"><a class="sb-c" href="#/pasaport" aria-label="Pasaport: ${done} / ${req.length}"><span class="ring" style="--p:${Math.round(done / req.length * 100)}" data-v="${done}/${req.length}"></span></a>${now}${btn}</div>`;
+}
+ACT.ilerle = () => { const nx = nextStepAfter(curStep()); if (nx) goStep(nx); else location.hash = "#/pasaport"; };
+ACT.goStep = b => { const s = STEPS.find(x => x.id === b.dataset.id); if (s) goStep(s); };
 ACT.submitRes = async b => {
   const me = S.me; if (required().some(s => !s.ok(me))) { toast("Önce tüm adımları tamamla."); return; }
   b.disabled = true;
@@ -477,10 +451,54 @@ VIEWS.misafirler = {
     const spotOf = m => { const s = SPOTS.find(x => x.id === m.spot); return m.host ? "Kendi odası" : m.stay === "gunubirlik" ? "Günübirlik" : s ? s.name : "Yer seçmedi"; };
     return head("Misafirler", `Onaylanmış misafirler. ${pend ? `${pend} talep onay bekliyor. ` : ""}${draft ? `${draft} kişi pasaportunu dolduruyor.` : ""}`, `<span class="badge">${approved().length} / ${S.cfg.cap} onaylı</span>`) +
       `<div class="grid2">${list.map(m => `<div class="card"><div class="row">${av(m, "lg", true)}<div style="flex:1;min-width:0"><h3>${esc(m.name)}</h3><p class="mut small">${esc(m.cls || "")} · ${online(m) ? "çevrimiçi" : "son görülme " + ago(m.lastSeen)}</p></div>${m.host ? `<span class="badge acc">Ev sahibi</span>` : `<span class="badge ok">Onaylı</span>`}</div>
-      <dl class="kv" style="margin-top:14px"><dt>Yatak</dt><dd>${esc(spotOf(m))}</dd><dt>Katılım</dt><dd>${m.from === "sonra" ? "Sonradan, " + esc(m.late) : "Okuldan birlikte"}</dd><dt>Film oyları</dt><dd>${esc((m.films || []).map(id => (allFilms().find(f => f.id === id) || {}).t).filter(Boolean).join(", ") || "—")}</dd><dt>Minibar</dt><dd>${esc([...(m.bring || []).map(b => (BRING.find(x => x.id === b) || {}).t), m.bringOther].filter(Boolean).join(", ") || "—")}</dd></dl></div>`).join("")}</div>
+      <dl class="kv" style="margin-top:14px">${m.host ? "" : `<dt>Giriş</dt><dd>${m.checkin ? `${ic("check")} ${clock(m.checkin)}'de giriş yaptı` : "Bekleniyor"}</dd>`}<dt>Yatak</dt><dd>${esc(spotOf(m))}</dd><dt>Katılım</dt><dd>${m.from === "sonra" ? "Sonradan, " + esc(m.late) : "Okuldan birlikte"}</dd><dt>Film oyları</dt><dd>${esc((m.films || []).map(id => (allFilms().find(f => f.id === id) || {}).t).filter(Boolean).join(", ") || "—")}</dd><dt>Minibar</dt><dd>${esc([...(m.bring || []).map(b => (BRING.find(x => x.id === b) || {}).t), m.bringOther].filter(Boolean).join(", ") || "—")}</dd></dl></div>`).join("")}</div>
       ${approved().length ? "" : `<p class="empty" style="margin-top:12px">Henüz onaylanmış misafir yok.</p>`}`;
   }
 };
+
+/* Basılı pasaport */
+const photoOf = id => { const p = S.photos.find(x => x.id === id); return (p && p.img) || ""; };
+const checkinURL = m => `${location.origin}${location.pathname}${DEMO ? "?demo" : ""}#/giris/${m.id}`;
+async function printPassports(list) {
+  if (!list.length) { toast("Yazdırılacak onaylı misafir yok."); return; }
+  const photos = new Map();
+  for (const m of list) { let img = photoOf(m.id); if (!img) { try { const d = await api.get("photos/" + m.id); img = (d && d.img) || ""; } catch (e) {} } if (img) photos.set(m.id, img); }
+  const spot = m => { const s = SPOTS.find(x => x.id === m.spot); return m.stay === "gunubirlik" ? { code: "GÜN", name: "Günübirlik misafir" } : s ? { code: s.id, name: s.name } : { code: "—", name: "Yer seçilmedi" }; };
+  let root = document.getElementById("printroot"); if (!root) { root = document.createElement("div"); root.id = "printroot"; document.body.appendChild(root); }
+  root.innerHTML = printHTML(list, { brand: CONFIG.brand, host: CONFIG.host, cfg: { checkIn: CONFIG.checkIn, checkOut: CONFIG.checkOut }, photos, bed: bedLabel, spot, url: checkinURL });
+  try { await document.fonts.ready; } catch (e) {}
+  await Promise.all([...root.querySelectorAll("img")].map(i => i.complete ? 0 : new Promise(r => { i.onload = i.onerror = r; })));
+  const old = document.title; document.title = list.length === 1 ? `Pasaport - ${list[0].name}` : `${CONFIG.brand} pasaportlar`;
+  window.print();
+  setTimeout(() => { document.title = old; }, 1500);
+}
+ACT.printPass = b => { const m = byId(b.dataset.id); if (m) printPassports([m]); };
+ACT.printAll = () => printPassports([...approved()].sort((a, b) => (a.approvedAt || 0) - (b.approvedAt || 0)));
+ACT.undoCheckin = async b => { if (!confirmTwice(b, "Emin misin?")) return; await api.patch("members/" + b.dataset.id, { checkin: ops.del() }).then(() => toast("Giriş kaydı silindi.")).catch(e => toast(errMsg(e))); };
+
+/* Kapıda QR ile giriş: pasaporttaki QR bu sayfayı açar. Yönetici açarsa giriş kaydedilir. */
+const checkingIn = new Set();
+VIEWS.giris = {
+  t: "Giriş",
+  html() {
+    const id = routeOf().split("/")[1] || "", m = byId(id);
+    if (isAdmin() && S.members.length < 2 && !m) return `<div class="card gcard"><p class="mut">Yükleniyor…</p></div>`;
+    if (!isAdmin()) return `<div class="card gcard"><span class="gico">${ic("qr")}</span><h2>Resepsiyon kodu</h2><p class="mut" style="margin-top:6px">Bu kod kapıda ${esc(CONFIG.host)} tarafından okutulur.</p><a class="btn gh" style="margin-top:16px" href="#/">Ana sayfaya dön</a></div>`;
+    if (!m) return `<div class="card gcard"><h2>Misafir bulunamadı</h2><p class="mut" style="margin-top:6px">Bu pasaportun sahibi artık listede değil.</p><a class="btn gh" style="margin-top:16px" href="#/admin">Yönetim</a></div>`;
+    const okd = m.status === "approved";
+    return `<div class="card gcard${m.checkin ? " done" : ""}">${dpassHTML(m, photoOf(m.id))}
+      <div style="margin-top:18px">${m.checkin ? `<h2>${ic("check")} Hoş geldin, ${esc(m.name.split(" ")[0])}</h2><p class="mut" style="margin-top:6px">Giriş ${clock(m.checkin)}'de kaydedildi; damga pasaportuna basıldı.</p>`
+        : okd ? `<h2>Giriş kaydediliyor…</h2>` : `<h2>Rezervasyonu onaylı değil</h2><p class="mut" style="margin-top:6px">Durum: ${statusLabel(m)}. Yine de içeri alıyorsan girişi elle kaydet.</p><button class="btn" style="margin-top:12px" data-act="checkin" data-id="${esc(m.id)}">Girişi kaydet</button>`}</div>
+      <div class="row" style="margin-top:16px;justify-content:center"><a class="btn gh sm" href="#/misafirler">Misafirler</a>${m.checkin ? `<button class="btn gh sm" data-act="undoCheckin" data-id="${esc(m.id)}">Girişi geri al</button>` : ""}</div></div>`;
+  },
+  mount() { const id = routeOf().split("/")[1] || "", m = byId(id); if (isAdmin() && m && m.status === "approved" && !m.checkin) doCheckin(m); }
+};
+async function doCheckin(m) {
+  if (checkingIn.has(m.id)) return; checkingIn.add(m.id);
+  try { await api.patch("members/" + m.id, { checkin: Date.now() }); if (navigator.vibrate) navigator.vibrate(60); }
+  catch (e) { toast(errMsg(e)); } finally { setTimeout(() => checkingIn.delete(m.id), 3000); }
+}
+ACT.checkin = b => { const m = byId(b.dataset.id); if (m) doCheckin(m); };
 
 /* Program */
 function programItems() {
@@ -489,7 +507,7 @@ function programItems() {
     [0, so(), "Son zil", `Okul çıkışı; buluşma: ${c.meet}.`],
     [0, so() + 20, "Yola çıkış", c.transport === "taksi" ? `${taxis()} taksiyle grup halinde.` : "Toplu taşımayla grup halinde."],
     [0, a, "Varış ve check-in", "Ayakkabılar kapıda, çantalar yerine, yataklar belli."],
-    [0, a + 30, "Serbest zaman", "Takılma, sohbet, balkon, mini oyunlar."],
+    [0, a + 30, "Serbest zaman", "Takılma, sohbet, balkon, kutu oyunları."],
     [0, 19 * 60 + 30, "Akşam yemeği", d ? `${d.t}${c.dinnerFinal ? "" : " (oylamada önde)"}.` : "Oylamada kazanan sipariş edilir."],
     [0, 21 * 60, "Film", f ? `${f.t}${c.filmFinal ? "" : " (oylamada önde)"}${f.dk ? `; bitiş yaklaşık ${hm(21 * 60 + f.dk)}` : ""}.` : "Sinema oylamasında kazanan film."],
     [0, 23 * 60 + 30, "Gece atıştırması", "Çay, çekirdek, sohbet; isteyene ikinci film."],
@@ -551,7 +569,6 @@ ACT.stay = async b => {
   const v = b.dataset.v;
   if (v === "gunubirlik" && S.me.spot) await api.release({ coll: "spots", id: S.me.spot, uid: uid(), field: "spot" }).catch(() => {});
   await patchMe({ stay: v }); toast(v === "gece" ? "Gece kalıyorsun; şimdi yer seç." : "Günübirlik olarak işaretlendi.");
-  if (v === "gunubirlik") wizAuto("yer");
 };
 
 /* Ulaşım */
@@ -584,7 +601,7 @@ VIEWS.ulasim = {
   }
 };
 CHG.tr = async (el) => {
-  if (el.name === "from") { await patchMe({ from: el.value }); renderView(); if (el.value === "okul") wizAuto("ulasim"); }
+  if (el.name === "from") { await patchMe({ from: el.value }); renderView(); }
   else if (el.name === "tr") await patchMe({ tr: el.value });
   else if (el.name === "late") await patchMe({ late: el.value });
   else if (el.name === "pledge") await patchMe({ pledge: clamp(Math.round(+el.value || 0), 0, 2000) });
@@ -608,7 +625,7 @@ VIEWS.kurallar = {
       <div class="card" style="margin-top:16px"><h3>Sık sorulanlar</h3><div class="list" style="margin-top:12px">${FAQ.map(q => `<details class="li" style="display:block"><summary style="cursor:pointer;font-weight:700">${esc(q[0])}</summary><p class="mut small" style="margin-top:8px">${esc(q[1])}</p></details>`).join("")}</div></div>`;
   }
 };
-CHG.rules = async el => { if (await patchMe({ [el.name]: el.checked })) wizAuto("kurallar", 450); };
+CHG.rules = async el => { await patchMe({ [el.name]: el.checked }); };
 SUB.priv = async (f, fd) => { try { await api.set("private/" + uid(), { catAllergy: String(fd.get("catAllergy") || ""), allergy: String(fd.get("allergy") || "").slice(0, 120), note: String(fd.get("note") || "").slice(0, 300), at: Date.now() }, true); toast("Kaydedildi; sadece ev sahibi görür."); } catch (e) { toast(errMsg(e)); } };
 
 /* Sinema */
@@ -742,7 +759,7 @@ ACT.voteFilm = async b => {
   const id = b.dataset.id, prev = S.me.films || [];
   if (prev.includes(id)) { toast("Bu filme zaten oy verdin."); return; }
   if (prev.length >= 3) { toast("En fazla 3 film; önce birini çıkar."); return; }
-  if (await patchMe({ films: [...prev, id] })) { toast("Oyun eklendi."); if (!prev.length) feed("film oylamasına katıldı", "film"); imPick = null; imOut(); }
+  if (await patchMe({ films: [...prev, id] })) { toast("Oy verildi."); if (!prev.length) feed("film oylamasına katıldı", "film"); imPick = null; imOut(); }
 };
 SUB.imAdd = async (f, fd) => {
   const p = imPick; if (!p) return;
@@ -790,12 +807,12 @@ VIEWS.yemek = {
     const me = S.me, d = showDinner(), T = tally("dinner", DINNER), max = Math.max(1, ...T.map(x => x.n)), fin = S.cfg.dinnerFinal;
     const TB = tally("breakfast", BREAKFAST).filter(x => x.id !== "yok"), TD = tally("drink", DRINK), notes = S.members.filter(m => m.dinnerNote);
     const win = x => fin ? fold(optLabel(DINNER, fin)) === fold(x.t) : d && d.k === x.k;
-    return head("Yemek", "Akşam yemeği 19:30'da oylamada kazanan sipariş edilir. Cumartesi kahvaltısı evde hazırlanır. Listede yoksa kendin yaz.", stepBadge("yemek")) +
+    return head("Yemek", "Akşam yemeği 19:30'da oylamada kazanan sipariş edilir. Cumartesi kahvaltısı evde hazırlanır. Listede yoksa kendin yaz. Minibar en altta.", stepBadge("yemek")) +
       `<div class="cols"><form class="card" data-chg="food" onsubmit="return false">${foodForm(me)}</form>
       <div class="stack"><div class="card"><div class="ch"><h3>Akşam oylaması</h3>${fin ? `<span class="badge ok">Karar: ${esc(d.t)}</span>` : d ? `<span class="badge acc">Önde: ${esc(d.t)}</span>` : ""}</div>
         ${T.length ? `<div class="bars">${T.map(x => `<div class="bar${win(x) ? " win" : ""}"><span>${esc(x.t)}</span><div class="meter"><i style="width:${x.n / max * 100}%"></i></div><b>${x.n}</b></div>`).join("")}</div>` : `<p class="mut small" style="margin-top:8px">Henüz oy yok; ilk seçimi sen yap.</p>`}</div>
       <div class="card"><h3>Sipariş özeti</h3>${TB.length || TD.length ? `<dl class="kv" style="margin-top:12px">${TB.map(x => `<dt>${esc(x.t)}</dt><dd>${x.n} kişi</dd>`).join("")}${TD.map(x => `<dt>${esc(x.t)}</dt><dd>${x.n} kişi</dd>`).join("")}</dl>` : `<p class="mut small" style="margin-top:8px">Henüz kahvaltı ve içecek tercihi yok.</p>`}
-        ${notes.length ? `<h3 style="margin-top:16px">Notlar</h3><div class="list" style="margin-top:8px">${notes.map(m => `<div class="li">${av(m, "sm")}<div class="grow"><b>${esc(m.name)}</b><small>${esc(m.dinnerNote)}</small></div></div>`).join("")}</div>` : ""}</div></div></div>`;
+        ${notes.length ? `<h3 style="margin-top:16px">Notlar</h3><div class="list" style="margin-top:8px">${notes.map(m => `<div class="li">${av(m, "sm")}<div class="grow"><b>${esc(m.name)}</b><small>${esc(m.dinnerNote)}</small></div></div>`).join("")}</div>` : ""}</div></div></div>` + minibarHTML();
   }
 };
 CHG.food = async el => {
@@ -808,17 +825,13 @@ CHG.food = async el => {
   if (n === "dinnerNote") await patchMe({ dinnerNote: String(el.value).slice(0, 60) });
 };
 
-/* Minibar */
-VIEWS.minibar = {
-  t: "Minibar",
-  html() {
-    const me = S.me, mine = me.bring || [], all = S.members;
-    return head("Minibar", "Herkes küçük bir şey getirince kimse bir şey almak zorunda kalmaz. Kimsenin üstlenmediği şeyler vurgulu görünür.", stepBadge("minibar")) +
-      `<div class="cols"><div class="films" style="grid-template-columns:repeat(auto-fill,minmax(min(100%,200px),1fr))">${BRING.map(b => { const who = all.filter(m => (m.bring || []).includes(b.id)); return `<label class="card" style="cursor:pointer;display:grid;gap:8px;${who.length ? "" : "border-color:var(--acc)"}" data-chg="bring"><div class="row" style="justify-content:space-between"><b>${esc(b.t)}</b><input type="checkbox" name="bring" value="${b.id}"${mine.includes(b.id) ? " checked" : ""} style="width:20px;height:20px;accent-color:var(--acc)"></div><div class="avs">${who.map(m => av(m, "sm")).join("")}</div><small class="mut">${who.length ? esc(who.map(m => m.name).join(", ")) : "Henüz kimse almadı"}</small></label>`; }).join("")}</div>
+function minibarHTML() {
+  const me = S.me, mine = me.bring || [], all = S.members;
+  return `<section id="minibar" class="anch"><div class="vh" style="margin:30px 0 14px"><div><h2>Minibar</h2><p>Herkes küçük bir şey getirince kimse bir şey almak zorunda kalmaz. Kimsenin üstlenmediği şeyler vurgulu görünür.</p></div>${stepBadge("minibar")}</div>` +
+    `<div class="cols"><div class="films" style="grid-template-columns:repeat(auto-fill,minmax(min(100%,200px),1fr))">${BRING.map(b => { const who = all.filter(m => (m.bring || []).includes(b.id)); return `<label class="card" style="cursor:pointer;display:grid;gap:8px;${who.length ? "" : "border-color:var(--acc)"}" data-chg="bring"><div class="row" style="justify-content:space-between"><b>${esc(b.t)}</b><input type="checkbox" name="bring" value="${b.id}"${mine.includes(b.id) ? " checked" : ""} style="width:20px;height:20px;accent-color:var(--acc)"></div><div class="avs">${who.map(m => av(m, "sm")).join("")}</div><small class="mut">${who.length ? esc(who.map(m => m.name).join(", ")) : "Henüz kimse almadı"}</small></label>`; }).join("")}</div>
       <form class="card" data-chg="bring" onsubmit="return false"><h3>Başka bir şey</h3><label class="field">Listede yoksa yaz<input name="bringOther" maxlength="60" value="${esc(me.bringOther || "")}" placeholder="Örn. mısır patlatma makinesi"></label>
-        ${all.filter(m => m.bringOther).length ? `<div class="list" style="margin-top:14px">${all.filter(m => m.bringOther).map(m => `<div class="li">${av(m, "sm")}<div class="grow"><b>${esc(m.bringOther)}</b><small>${esc(m.name)}</small></div></div>`).join("")}</div>` : ""}</form></div>`;
-  }
-};
+        ${all.filter(m => m.bringOther).length ? `<div class="list" style="margin-top:14px">${all.filter(m => m.bringOther).map(m => `<div class="li">${av(m, "sm")}<div class="grow"><b>${esc(m.bringOther)}</b><small>${esc(m.name)}</small></div></div>`).join("")}</div>` : ""}</form></div>` + `</section>`;
+}
 CHG.bring = async el => { if (el.name === "bring") { if (await patchMe({ bring: el.checked ? ops.union(el.value) : ops.remove(el.value) }) && el.checked) feed(`minibara katkı: ${(BRING.find(b => b.id === el.value) || {}).t}`, "bring"); } else if (el.name === "bringOther") await patchMe({ bringOther: String(el.value).slice(0, 60) }); };
 
 /* Müzik */
@@ -832,41 +845,10 @@ VIEWS.muzik = {
       <form class="card" data-sub="song"><h3>Şarkı öner</h3><label class="field">Şarkı<input name="title" maxlength="80" required></label><label class="field">Sanatçı<input name="artist" maxlength="60"></label><button class="btn" style="margin-top:14px" type="submit">${ic("plus")} Kuyruğa ekle</button></form></div>`;
   }
 };
-SUB.song = async (f, fd) => { const t = String(fd.get("title") || "").trim().slice(0, 80); if (!t) return; try { await api.add("songs", { title: t, artist: String(fd.get("artist") || "").trim().slice(0, 60), uid: uid(), name: S.me.name, votes: [uid()], played: false, at: Date.now() }); f.reset(); await flag("muzik"); toast("Şarkı kuyruğa eklendi."); wizAuto("muzik", 700); feed(`kuyruğa şarkı ekledi: ${t}`, "song"); } catch (e) { toast(errMsg(e)); } };
-ACT.vote = async b => { const c = b.dataset.c, id = b.dataset.id, doc = S[c].find(x => x.id === id); if (!doc) return; const on = (doc.votes || []).includes(uid()); try { await api.patch(`${c}/${id}`, { votes: on ? ops.remove(uid()) : ops.union(uid()) }); if (c === "songs") { await flag("muzik"); wizAuto("muzik", 700); } } catch (e) { toast(errMsg(e)); } };
+SUB.song = async (f, fd) => { const t = String(fd.get("title") || "").trim().slice(0, 80); if (!t) return; try { await api.add("songs", { title: t, artist: String(fd.get("artist") || "").trim().slice(0, 60), uid: uid(), name: S.me.name, votes: [uid()], played: false, at: Date.now() }); f.reset(); await flag("muzik"); toast("Şarkı kuyruğa eklendi."); feed(`kuyruğa şarkı ekledi: ${t}`, "song"); } catch (e) { toast(errMsg(e)); } };
+ACT.vote = async b => { const c = b.dataset.c, id = b.dataset.id, doc = S[c].find(x => x.id === id); if (!doc) return; const on = (doc.votes || []).includes(uid()); try { await api.patch(`${c}/${id}`, { votes: on ? ops.remove(uid()) : ops.union(uid()) }); if (c === "songs") await flag("muzik"); } catch (e) { toast(errMsg(e)); } };
 ACT.played = async b => { const s = S.songs.find(x => x.id === b.dataset.id); if (s) await api.patch("songs/" + s.id, { played: !s.played }).catch(e => toast(errMsg(e))); };
 ACT.delSong = async b => { await api.del("songs/" + b.dataset.id).catch(e => toast(errMsg(e))); };
-
-/* Oyunlar */
-let gameSel = "refleks", gameStop = null;
-VIEWS.oyunlar = {
-  t: "Oyunlar",
-  html() {
-    return head("Oyunlar", "Üç kısa oyun, her biri için ayrı liderlik tablosu. Sadece en iyi skorun kaydedilir.", stepBadge("oyun")) +
-      `<div class="games">${GAMES.map(g => `<button class="card gtab${g.id === gameSel ? " on" : ""}" data-act="game" data-id="${g.id}"><div class="row" style="justify-content:space-between"><h3>${esc(g.t)}</h3><span class="badge">${myBest(g)}</span></div><p class="mut small" style="margin-top:6px">${esc(g.d)}</p></button>`).join("")}</div>
-      <div class="cols" style="margin-top:16px"><div class="card"><h3 id="gt">${esc(GAMES.find(g => g.id === gameSel).t)}</h3><div id="garea" style="margin-top:14px"></div></div><div class="card"><h3>Liderlik tablosu</h3><div id="lb" style="margin-top:8px"></div></div></div>
-      <div class="card" style="margin-top:16px"><h3>Genel sıralama</h3><p class="mut small" style="margin-top:4px">Her oyunda 1.'ye 3, 2.'ye 2, 3.'ye 1 puan.</p><div id="lbo" style="margin-top:8px"></div></div>`;
-  },
-  mount(main) { startGame(); lbRender(); return () => { if (gameStop) gameStop(); gameStop = null; }; },
-  live() { lbRender(); $$(".gtab").forEach(b => { const g = GAMES.find(x => x.id === b.dataset.id); const s = b.querySelector(".badge"); if (s) s.textContent = myBest(g); }); }
-};
-const myBest = g => { const s = S.scores.find(x => x.id === uid() + "_" + g.id); return s ? fmtScore(g, s.score) : "Skor yok"; };
-function startGame() { if (gameStop) gameStop(); const g = GAMES.find(x => x.id === gameSel), el = $("#garea"); if (!el) return; gameStop = g.mount(el, v => saveScore(g, v)); }
-function ranking(g) { return S.scores.filter(s => s.game === g.id).sort((a, b) => g.better === "low" ? a.score - b.score : b.score - a.score); }
-function lbRender() {
-  const g = GAMES.find(x => x.id === gameSel), el = $("#lb"); if (el) { const r = ranking(g); el.innerHTML = r.length ? r.slice(0, 10).map((s, i) => `<div class="rank"><span class="n">${i + 1}</span>${av(byId(s.uid) || s, "sm")}<div class="grow"><b>${esc(s.name)}</b><small>${ago(s.at)}</small></div><b class="tab">${fmtScore(g, s.score)}</b></div>`).join("") : `<p class="mut small">Henüz skor yok.</p>`; }
-  const o = $("#lbo"); if (o) { const pts = new Map(); GAMES.forEach(g2 => ranking(g2).slice(0, 3).forEach((s, i) => { const k = s.uid; pts.set(k, (pts.get(k) || 0) + (3 - i)); })); const L = [...pts].sort((a, b) => b[1] - a[1]); o.innerHTML = L.length ? L.slice(0, 8).map(([u, p], i) => { const m = byId(u) || { name: "?" }; return `<div class="rank"><span class="n">${i + 1}</span>${av(m, "sm")}<div class="grow"><b>${esc(m.name)}</b></div><b>${p} puan</b></div>`; }).join("") : `<p class="mut small">Henüz puan yok.</p>`; }
-}
-async function saveScore(g, v) {
-  const id = uid() + "_" + g.id, cur = S.scores.find(s => s.id === id);
-  const better = !cur || (g.better === "low" ? v < cur.score : v > cur.score);
-  try {
-    if (better) { await api.set("scores/" + id, { uid: uid(), name: S.me.name, color: S.me.color, game: g.id, score: v, at: Date.now() }); toast(cur ? `Yeni rekorun: ${fmtScore(g, v)}` : `Skorun kaydedildi: ${fmtScore(g, v)}`); const r = ranking(g); if (!r.length || (g.better === "low" ? v < r[0].score : v > r[0].score)) feed(`${g.t} oyununda liderliği aldı: ${fmtScore(g, v)}`, "game"); }
-    else toast(`Skor: ${fmtScore(g, v)} · en iyin ${fmtScore(g, cur.score)}`);
-    await flag("oyun"); wizAuto("oyun", 1600);
-  } catch (e) { toast(errMsg(e)); }
-}
-ACT.game = b => { gameSel = b.dataset.id; $$(".gtab").forEach(x => x.classList.toggle("on", x.dataset.id === gameSel)); $("#gt").textContent = GAMES.find(g => g.id === gameSel).t; startGame(); lbRender(); };
 
 /* Lobi */
 VIEWS.lobi = {
@@ -894,8 +876,8 @@ let lastSend = 0;
 SUB.chat = async (f, fd) => {
   const t = String(fd.get("text") || "").trim().slice(0, 300); if (!t) return;
   if (Date.now() - lastSend < 1200) { toast("Biraz yavaş."); return; } lastSend = Date.now();
-  f.reset(); if (routeOf() === "pasaport") document.activeElement && document.activeElement.blur(); else f.querySelector("input").focus();
-  try { await api.add("chat", { uid: uid(), name: S.me.name, color: S.me.color, text: t, at: Date.now() }); await flag("lobi"); wizAuto("lobi", 300); } catch (e) { toast(errMsg(e)); }
+  f.reset(); f.querySelector("input").focus();
+  try { await api.add("chat", { uid: uid(), name: S.me.name, color: S.me.color, text: t, at: Date.now() }); await flag("lobi"); } catch (e) { toast(errMsg(e)); }
 };
 ACT.delMsg = async b => { await api.del("chat/" + b.dataset.id).catch(e => toast(errMsg(e))); };
 
@@ -996,10 +978,15 @@ ADM.onay = () => {
     const p = privCache.get(m.id) || {}, sp = SPOTS.find(s => s.id === m.spot);
     return `<div class="guest"><div class="row"><div class="row">${av(m, "", true)}<div><b>${esc(m.name)}</b> <span class="mut small">${esc(m.cls || "")}</span><br><small class="mut">Kod ${esc(m.code)} · ${ago(m.createdAt)} kaydoldu · %${prog(m)}</small></div></div><span class="badge ${m.status === "approved" ? "ok" : m.status === "pending" ? "warn" : ""}">${statusLabel(m)}</span></div>
       <div class="mini">${required().map(s => `<span class="${s.ok(m) ? "ok" : ""}">${esc(s.t)}</span>`).join("")}</div>
-      <dl class="kv"><dt>Yatak</dt><dd>${m.stay === "gunubirlik" ? "Günübirlik" : sp ? esc(sp.name) : "—"}</dd><dt>Katılım</dt><dd>${m.from === "sonra" ? "Sonradan " + esc(m.late) : m.from === "okul" ? "Okuldan" : "—"}</dd><dt>Aile haberdar</dt><dd>${m.parentsOk ? "Evet" : "Hayır"}</dd>${p.catAllergy ? `<dt>Kedi alerjisi</dt><dd>${esc(p.catAllergy)}</dd>` : ""}${p.allergy ? `<dt>Alerji</dt><dd>${esc(p.allergy)}</dd>` : ""}${p.note ? `<dt>Not</dt><dd>${esc(p.note)}</dd>` : ""}</dl>
-      <div class="row">${m.status !== "approved" ? `<button class="btn ok sm" data-act="approve" data-id="${esc(m.id)}">Onayla</button>` : `<button class="btn gh sm" data-act="unapprove" data-id="${esc(m.id)}">Onayı geri al</button>`}<button class="btn bad sm" data-act="reject" data-id="${esc(m.id)}">Reddet ve sil</button><button class="btn gh sm" data-act="ban" data-id="${esc(m.id)}">Engelle</button></div></div>`;
+      <dl class="kv"><dt>Giriş</dt><dd>${m.checkin ? `${clock(m.checkin)} · ${dmyT(m.checkin)}` : "Henüz yok"}</dd><dt>Fotoğraf</dt><dd>${photoOf(m.id) ? "Var" : "Yok"}</dd><dt>Yatak</dt><dd>${m.stay === "gunubirlik" ? "Günübirlik" : sp ? esc(sp.name) : "—"}</dd><dt>Katılım</dt><dd>${m.from === "sonra" ? "Sonradan " + esc(m.late) : m.from === "okul" ? "Okuldan" : "—"}</dd><dt>Aile haberdar</dt><dd>${m.parentsOk ? "Evet" : "Hayır"}</dd>${p.catAllergy ? `<dt>Kedi alerjisi</dt><dd>${esc(p.catAllergy)}</dd>` : ""}${p.allergy ? `<dt>Alerji</dt><dd>${esc(p.allergy)}</dd>` : ""}${p.note ? `<dt>Not</dt><dd>${esc(p.note)}</dd>` : ""}</dl>
+      <div class="row">${m.status !== "approved" ? `<button class="btn ok sm" data-act="approve" data-id="${esc(m.id)}">Onayla</button>` : `<button class="btn gh sm" data-act="unapprove" data-id="${esc(m.id)}">Onayı geri al</button>`}<button class="btn bad sm" data-act="reject" data-id="${esc(m.id)}">Reddet ve sil</button><button class="btn gh sm" data-act="ban" data-id="${esc(m.id)}">Engelle</button></div>
+      ${m.status === "approved" ? `<div class="row"><button class="btn gh sm" data-act="printPass" data-id="${esc(m.id)}">${ic("print")} Pasaportu yazdır</button>${m.checkin ? `<button class="btn gh sm" data-act="undoCheckin" data-id="${esc(m.id)}">Girişi geri al</button>` : `<a class="btn gh sm" href="#/giris/${esc(m.id)}">${ic("qr")} Elle giriş yaptır</a>`}</div>` : ""}</div>`;
   };
-  return list.length ? `<div class="grid2">${list.map(card).join("")}</div>` : `<p class="empty">Henüz kayıt yok. Davet kodu oluşturup arkadaşlarına gönder.</p>`;
+  const ap = approved();
+  const pr = `<div class="card printcard"><div class="row" style="justify-content:space-between;align-items:flex-start"><div><h3>${ic("print")} Pasaportlar</h3><p class="mut small" style="margin-top:6px;max-width:60ch">Onayladığın her misafir için kitapçık pasaport ve oda anahtarı kartı. Açılan pencerede yazıcıyı ya da “PDF olarak kaydet”i seç.</p></div>
+    <button class="btn" data-act="printAll"${ap.length ? "" : " disabled"}>${ic("print")} Tümünü yazdır (${ap.length})</button></div>
+    <ol class="howto"><li>A4, <b>çift taraflı</b>, <b>kısa kenardan çevir</b> seçerek bas. Yazıcın çift taraflı basmıyorsa önce tek sayfaları bas, kâğıdı çevirip çift sayfaları bas.</li><li>Her kâğıdı ortadan katla; kapak dışta kalır. Sırtından iki zımba.</li><li>Son sayfadaki oda anahtarı kartlarını kesik çizgiden kes.</li><li>Kapıda pasaporttaki QR'ı telefonunla okut: misafir “giriş yaptı” olur, sitedeki pasaportuna damga basılır.</li></ol></div>`;
+  return pr + (list.length ? `<div class="grid2" style="margin-top:16px">${list.map(card).join("")}</div>` : `<p class="empty">Henüz kayıt yok. Davet kodu oluşturup arkadaşlarına gönder.</p>`);
 };
 const confirmTwice = (b, t) => { if (b.dataset.sure === "1") return true; b.dataset.sure = "1"; const o = b.innerHTML; b.textContent = t; setTimeout(() => { if (b.isConnected) { b.dataset.sure = ""; b.innerHTML = o; } }, 3500); return false; };
 async function removeMember(id, ban) {
@@ -1007,6 +994,7 @@ async function removeMember(id, ban) {
   const tasks = [];
   if (m.spot) tasks.push(api.del("spots/" + m.spot).catch(() => {}));
   tasks.push(api.del("private/" + id).catch(() => {}));
+  tasks.push(api.del("photos/" + id).catch(() => {}));
   await Promise.all(tasks);
   if (ban) await api.set("banned/" + id, { name: m.name, at: Date.now() });
   await api.del("members/" + id);
@@ -1081,7 +1069,6 @@ ACT.demoSeed = async () => {
     const id = "demo" + i, m = { ...blankMember(names[i][0], names[i][1], CONFIG.demoInvite), color: COLORS[(i + 1) % COLORS.length], status: i < 2 ? "approved" : i === 2 ? "pending" : "draft", from: i === 3 ? "sonra" : "okul", late: i === 3 ? "19:30" : "", tr: ["taksi", "fark", "toplu", "fark"][i], pledge: [150, 100, 0, 0][i], films: [["gora", "interstellar"], ["gora", "knivesout"], ["hababam"], []][i], dinner: ["pizza", "pizza", "doner", ""][i], breakfast: i < 3 ? "menemen" : "", drink: "cay", bring: [["cips"], ["icecek", "oyun"], ["tatli"], []][i], flags: i < 3 ? { muzik: true, oyun: true, lobi: true } : {}, rulesOk: i < 3, parentsOk: i < 3, lastSeen: t0 - i * 60000, spot: spots[i] };
     await api.set("members/" + id, m);
     if (spots[i]) await api.set("spots/" + spots[i], { uid: id, name: m.name, color: m.color, at: t0 });
-    if (i < 3) await api.set("scores/" + id + "_refleks", { uid: id, name: m.name, color: m.color, game: "refleks", score: 240 + i * 35, at: t0 });
   }
   await api.add("chat", { uid: "demo0", name: "Emre Yılmaz", color: COLORS[1], text: "Pizza mı döner mi, karar verelim.", at: t0 - 50000 });
   await api.add("songs", { title: "Bir şarkı önerisi", artist: "Sanatçı", uid: "demo1", name: "Ahmet Emre", votes: ["demo1", "demo0"], played: false, at: t0 });
