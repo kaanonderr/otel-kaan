@@ -6,12 +6,12 @@
 // ─────────────────────────────────────────────────────────────
 export const CONFIG = {
   firebase: {
-    apiKey: "",
+    apiKey: "AIzaSyBx1AesAOubuH0S8E5kH-wgfoOXxYg-khc",
     authDomain: "otel-kaan.firebaseapp.com",
     projectId: "otel-kaan",
     storageBucket: "otel-kaan.firebasestorage.app",
     messagingSenderId: "854574762813",
-    appId: ""
+    appId: "1:854574762813:web:1822b5559a13e024455354"
   },
   // Yönetim paneline giren Google hesabı. E-posta koda düz yazılmasın diye
   // SHA-256 özeti tutulur (küçük harf e-postanın özeti). İstersen adminEmail'e
