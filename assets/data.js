@@ -1,7 +1,8 @@
 // Veri katmanı: Firebase (canlı) ya da demo (yerel tarayıcı) — aynı arayüz.
 import { CONFIG } from "./config.js";
 
-export const DEMO = !(CONFIG.firebase && CONFIG.firebase.apiKey && CONFIG.firebase.projectId);
+// Adres sonuna ?demo eklenirse gerçek veriye dokunmadan denenir (veriler sadece o tarayıcıda).
+export const DEMO = /[?&]demo\b/.test(location.search) || !(CONFIG.firebase && CONFIG.firebase.apiKey && CONFIG.firebase.projectId);
 
 // Özel güncelleme işaretleri (Firestore'daki arrayUnion/arrayRemove/deleteField karşılığı)
 export const ops = {

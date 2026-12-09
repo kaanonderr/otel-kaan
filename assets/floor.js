@@ -28,7 +28,7 @@ export const ZONES = [
   { id: "salon", t: "Salon", d: "Ana yatak alanı: köşe koltuğun iki tarafı ve halının üstünde 3 yer yatağı. Gece orta sehpa kenara alınır. Yılbaşı ağacının kablolarına dikkat." },
   { id: "balkon", t: "Cam balkon", d: "Akşam sohbet köşesi, hasır koltuklar ve manzara. Gece uyunmaz, soğuk olur. Çıkınca kapıyı kapat, kedi dışarı çıkmasın." },
   { id: "mutfak", t: "Mutfak", d: "Kahvaltı masası ve çay ocağı. Kullandığın bardak ve tabak lavaboya." },
-  { id: "banyo", t: "Banyo", d: "Misafirler için tek ortak banyo. Sabah için Banyo sırası bölümünden saat al. Kedinin kum kabı burada; kullanmadığında kapıyı aralık bırak." },
+  { id: "banyo", t: "Banyo", d: "Misafirler için tek ortak banyo; kısa kullan, sırayla. Kedinin kum kabı burada; kullanmadığında kapıyı aralık bırak." },
   { id: "hol", t: "Giriş holü", d: "Ayakkabılar kapıda kalır, montlar giriş dolabına." },
   { id: "kaan", t: "Kaan'ın odası", d: "Ev sahibinin odası; yatağın yanında 1 kişilik yer yatağı." },
   { id: "closed", t: "Kapalı alanlar", d: "Ebeveyn odası (banyosuyla birlikte) ve kardeş odası kapalıdır; girilmez." }

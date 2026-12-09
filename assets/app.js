@@ -3,7 +3,8 @@ import { CONFIG } from "./config.js";
 import { connect, DEMO, ops } from "./data.js";
 import { SPOTS, ZONES, floorSVG } from "./floor.js";
 import { GAMES, fmtScore } from "./games.js";
-import { FILMS, GENRE_COLORS, DINNER, BREAKFAST, DRINK, BRING, RULES, FAQ, PACK, DEFAULT_TASKS, STEPS, DEFAULT_CFG, COLORS } from "./content.js";
+import { FILMS, GENRES, GENRE_COLORS, DINNER, BREAKFAST, DRINK, BRING, RULES, FAQ, PACK, DEFAULT_TASKS, STEPS, DEFAULT_CFG, COLORS } from "./content.js";
+import { search as imdbSearch, resolveFilm, cachedFilm, isMovie, imdbUrl } from "./imdb.js";
 
 /* ───────────── yardımcılar ───────────── */
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -50,7 +51,9 @@ const I = {
   bed: '<path d="M3 18V7M3 13h18v5M21 13a3 3 0 0 0-3-3h-8v3"/><circle cx="7" cy="10.5" r="1.8"/>',
   star: '<path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/>',
   logout: '<path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/>', door: '<path d="M6 21V4h12v17M3 21h18M14 12h.5"/>',
-  bolt: '<path d="M13 3 5 14h6l-1 7 8-11h-6z"/>', eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>'
+  bolt: '<path d="M13 3 5 14h6l-1 7 8-11h-6z"/>',
+  dice: '<rect x="4" y="4" width="16" height="16" rx="3.5"/><circle cx="9" cy="9" r="1.1"/><circle cx="15" cy="9" r="1.1"/><circle cx="12" cy="12" r="1.1"/><circle cx="9" cy="15" r="1.1"/><circle cx="15" cy="15" r="1.1"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/>', eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>'
 };
 const ic = n => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${I[n] || ""}</svg>`;
 const av = (m, cls = "", dot = false) => `<span class="av ${cls}" style="--c:${okColor(m && m.color)}">${esc(initial(m && m.name))}${dot ? `<i class="dot${online(m) ? " on" : ""}"></i>` : ""}</span>`;
@@ -59,7 +62,7 @@ function toast(msg, kind = "") { const w = $("#toasts"); if (!w) return; const t
 const errMsg = e => { const c = String((e && (e.code || e.message)) || e); if (c.includes("taken")) return "Bu yer az önce başkası tarafından alındı."; if (c.includes("permission")) return "Bu işlem için yetkin yok."; if (c.includes("wrong-password") || c.includes("invalid-credential")) return "E-posta ya da şifre yanlış."; if (c.includes("popup-closed") || c.includes("cancelled-popup")) return "Giriş penceresi kapatıldı."; if (c.includes("unauthorized-domain")) return "Bu adres Firebase'de yetkili değil."; if (c.includes("network")) return "Bağlantı sorunu, tekrar dene."; return "Bir şeyler ters gitti, tekrar dene."; };
 
 /* ───────────── durum ───────────── */
-const S = { user: null, me: null, priv: null, cfg: { ...DEFAULT_CFG }, members: [], spots: [], bath: [], chat: [], feed: [], polls: [], songs: [], ideas: [], films: [], scores: [], expenses: [], tasks: [], invites: [], live: false, kicked: false };
+const S = { user: null, me: null, priv: null, cfg: { ...DEFAULT_CFG }, members: [], spots: [], chat: [], feed: [], polls: [], songs: [], ideas: [], films: [], scores: [], expenses: [], tasks: [], invites: [], live: false, kicked: false };
 let joining = false, api = null, unsubs = [], beat = null, raf = 0, dirty = false, feedSeen = null, cleanup = null, lastRoute = null, sheetOpen = false;
 
 const uid = () => S.user && S.user.uid;
@@ -73,12 +76,26 @@ const required = () => STEPS.filter(s => (S.cfg.required || []).includes(s.id));
 const prog = m => { const r = required(); if (!m || m.host || !r.length) return 100; return Math.round(r.filter(s => s.ok(m)).length / r.length * 100); };
 const nextStep = m => required().find(s => !s.ok(m));
 const spotMap = () => new Map(S.spots.map(s => [s.id, s]));
-const allFilms = () => [...FILMS, ...S.films.map(f => ({ id: "c_" + f.id, t: f.title, y: "", g: "Öneri", dk: null, w: `${f.name} önerdi`, custom: f }))];
+const allFilms = () => [...FILMS, ...S.films.map(f => ({ id: "c_" + f.id, t: f.title, y: +f.year || "", g: GENRES.includes(f.genre) ? f.genre : "Öneri", dk: +f.dk || null, lang: f.lang || "", imdb: f.imdb || "", poster: f.poster || "", w: `${f.name} önerdi${f.stars ? " · " + f.stars : ""}`, custom: f }))];
+const posterOf = f => f.poster || (cachedFilm(f.id) || {}).img || "";
+const imdbOf = f => f.imdb || (cachedFilm(f.id) || {}).id || "";
+const fold = v => String(v || "").toLocaleLowerCase("tr").replace(/\s+/g, " ").trim();
+const cssUrl = u => String(u || "").replace(/["'()\\\s<>]/g, c => encodeURIComponent(c));
+const filmMeta = f => [f.y, f.g, f.dk ? `~${f.dk} dk` : ""].filter(Boolean).map(esc).join(" · ");
 const filmVotes = id => S.members.filter(m => (m.films || []).includes(id)).length;
 const filmLeader = () => { let b = null, bv = 0; allFilms().forEach(f => { const v = filmVotes(f.id); if (v > bv) { bv = v; b = f; } }); return b; };
 const showFilm = () => allFilms().find(f => f.id === S.cfg.filmFinal) || filmLeader();
-const dinnerLeader = () => { let b = null, bv = 0; DINNER.forEach(d => { const v = S.members.filter(m => m.dinner === d.id).length; if (v > bv) { bv = v; b = d; } }); return b; };
-const showDinner = () => DINNER.find(d => d.id === S.cfg.dinnerFinal) || dinnerLeader();
+// Yemek tercihleri: hazır seçenek kimliği ya da "*" ile başlayan serbest metin.
+const OWN = "*";
+const isOwn = v => typeof v === "string" && v.startsWith(OWN);
+const optLabel = (list, v) => !v ? "" : isOwn(v) ? v.slice(1) : ((list.find(x => x.id === v) || {}).t || v);
+function tally(key, list) {
+  const m = new Map();
+  S.members.forEach(x => { const v = x[key]; if (!v || (isOwn(v) && !v.slice(1).trim())) return; const k = isOwn(v) ? OWN + fold(v.slice(1)) : v; const e = m.get(k) || { id: v, k, t: optLabel(list, v), n: 0 }; e.n++; m.set(k, e); });
+  return [...m.values()].sort((a, b) => b.n - a.n);
+}
+const dinnerLeader = () => tally("dinner", DINNER)[0] || null;
+const showDinner = () => S.cfg.dinnerFinal ? { id: S.cfg.dinnerFinal, t: optLabel(DINNER, S.cfg.dinnerFinal) } : dinnerLeader();
 const riders = () => [hostM(), ...approved().filter(m => m.from === "okul")].filter(Boolean);
 const taxis = () => Math.max(1, Math.ceil(riders().length / 4));
 const taxiTotal = () => taxis() * (S.cfg.taxiFare || 0);
@@ -121,7 +138,7 @@ async function onUser() {
 }
 
 function blankMember(name, cls, code) {
-  return { name, cls, code, color: COLORS[Math.floor(Math.random() * COLORS.length)], status: "draft", createdAt: Date.now(), lastSeen: Date.now(), spot: "", bath: "", stay: "gece", from: "", late: "", tr: "fark", pledge: 0, films: [], dinner: "", dinnerNote: "", breakfast: "", drink: "", bring: [], bringOther: "", flags: {}, rulesOk: false, parentsOk: false, pv: {} };
+  return { name, cls, code, color: COLORS[Math.floor(Math.random() * COLORS.length)], status: "draft", createdAt: Date.now(), lastSeen: Date.now(), spot: "", stay: "gece", from: "", late: "", tr: "fark", pledge: 0, films: [], dinner: "", dinnerNote: "", breakfast: "", drink: "", bring: [], bringOther: "", flags: {}, rulesOk: false, parentsOk: false, pv: {} };
 }
 
 function startLive() {
@@ -130,7 +147,7 @@ function startLive() {
   w("config/main", "cfgRaw", v => { S.cfg = { ...DEFAULT_CFG, ...(v || {}) }; });
   w("members", "members", () => { const m = S.members.find(x => x.id === uid()); if (m) S.me = m; else if (S.me) kicked(); });
   w("private/" + uid(), "priv");
-  ["spots", "bath", "chat", "polls", "songs", "ideas", "films", "scores", "expenses", "tasks"].forEach(k => w(k, k));
+  ["spots", "chat", "polls", "songs", "ideas", "films", "scores", "expenses", "tasks"].forEach(k => w(k, k));
   w("feed", "feed", onFeed);
   if (isAdmin()) w("invites", "invites");
   heartbeat(); beat = setInterval(heartbeat, 60000);
@@ -147,13 +164,14 @@ function onFeed(list) {
 /* ───────────── yönlendirme ───────────── */
 const NAV = [
   ["Genel", [["", "Ana sayfa", "home"], ["pasaport", "Pasaport", "pass"], ["misafirler", "Misafirler", "users"], ["program", "Program", "clock"]]],
-  ["Konaklama", [["plan", "Kat planı", "map", "yer"], ["ulasim", "Ulaşım", "bus", "ulasim"], ["banyo", "Banyo sırası", "drop", "banyo"], ["kurallar", "Kurallar", "shield", "kurallar"]]],
+  ["Konaklama", [["plan", "Kat planı", "map", "yer"], ["ulasim", "Ulaşım", "bus", "ulasim"], ["kurallar", "Kurallar", "shield", "kurallar"]]],
   ["Etkinlik", [["sinema", "Sinema", "film", "film"], ["yemek", "Yemek", "food", "yemek"], ["minibar", "Minibar", "box", "minibar"], ["muzik", "Müzik", "music", "muzik"], ["oyunlar", "Oyunlar", "game", "oyun"], ["lobi", "Lobi", "chat", "lobi"], ["anketler", "Anketler", "poll"]]],
   ["Ortak", [["masraf", "Masraf defteri", "wallet"], ["gorevler", "Görevler ve bavul", "tasks"]]],
   ["Hesap", [["profil", "Profil", "user", "profil"], ["admin", "Yönetim", "cog"]]]
 ];
 const routeOf = () => (location.hash.replace(/^#\/?/, "").split("?")[0] || "");
-const typing = () => { const a = document.activeElement; return !!(a && a.closest && a.closest("#main") && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)); };
+// Yazı yazılan bir alan odaktaysa ekranı yeniden çizme (seçim kutuları sayılmaz).
+const typing = () => { const a = document.activeElement; if (!a || !a.closest || !a.closest("#main")) return false; if (a.tagName === "TEXTAREA" || a.tagName === "SELECT") return true; return a.tagName === "INPUT" && !/^(radio|checkbox|button|submit|range|color|hidden)$/.test(a.type); };
 function schedule() { if (raf) return; raf = requestAnimationFrame(() => { raf = 0; chrome(); const v = VIEWS[routeOf()]; if (v && v.live && lastRoute === routeOf()) { v.live($("#main")); return; } if (typing()) { dirty = true; return; } renderView(); }); }
 
 function render(full) {
@@ -298,7 +316,7 @@ VIEWS[""] = {
     if (me.host) cta = `<a class="btn" href="#/admin">${ic("cog")} Yönetim paneli</a>`;
     else if (me.status === "approved") cta = `<span class="badge ok">${ic("check")} Rezervasyonun onaylandı</span>`;
     else if (me.status === "pending") cta = `<span class="badge warn">Onay bekliyor</span>`;
-    else if (nx) cta = `<a class="btn" href="#/${nx.r}">Sıradaki adım: ${esc(nx.t)} ${ic("arrow")}</a>`;
+    else if (nx) cta = `<a class="btn" href="#/pasaport">Pasaportu tamamla · ${required().filter(s => s.ok(me)).length}/${required().length} ${ic("arrow")}</a>`;
     else cta = `<a class="btn" href="#/pasaport">Rezervasyonu gönder ${ic("arrow")}</a>`;
     const tf = S.cfg.taxiFare ? `${TL(pledged())} / ${TL(taxiTotal())}` : TL(pledged());
     return `<div class="hero"><div class="row"><div style="flex:1;min-width:240px"><p class="mut small" style="font-weight:700">${esc(CONFIG.brand)} · 25–26 Aralık</p><h1 style="margin-top:6px">Merhaba, ${esc(me.name.split(" ")[0])}.</h1>
@@ -325,22 +343,124 @@ function feedList(n) {
   return `<div class="feed">${l.map(f => `<div class="fi">${av(f, "sm")}<div><p><b>${esc(f.name)}</b> ${esc(f.text)}</p><small>${ago(f.at)}</small></div></div>`).join("")}</div>`;
 }
 
-/* Pasaport */
+/* Pasaport · hızlı akış: adımlar tek kartta, sırayla */
+let wizAt = null, wizGameStop = null, wizSig = "", wizShown = "";
+const QUICK = ["Selam herkese 👋", "Cuma görüşürüz!", "Ben geliyorum", "Pizza ekibi burada", "Film önerisi olan?"];
+function wizCur() {
+  const req = required(), me = S.me;
+  if (wizAt && wizAt !== "_end") { const s = req.find(x => x.id === wizAt); if (s) return s; }
+  if (wizAt === "_end" && req.every(s => s.ok(me))) return null;
+  return req.find(s => !s.ok(me)) || null;
+}
+function wizGo(id) { wizAt = id; renderView(); const w = $("#wiz"); if (w && w.getBoundingClientRect().top < 60) w.scrollIntoView({ block: "start", behavior: "smooth" }); }
+function wizNext() {
+  const req = required(), me = S.me, cur = wizCur(), i = cur ? req.indexOf(cur) : -1;
+  const nx = [...req.slice(i + 1), ...req.slice(0, Math.max(i, 0))].find(s => !s.ok(me));
+  wizGo(nx ? nx.id : "_end");
+}
+// Tek seçimlik adımlar tamamlanınca kendiliğinden sıradakine geçer.
+function wizAuto(id, delay = 550) { setTimeout(() => { if (routeOf() !== "pasaport" || typing()) return; const cur = wizCur(); if (cur && cur.id === id && cur.ok(S.me)) wizNext(); }, delay); }
+const WIZ_HINT = {
+  profil: "Adın ve sınıfın herkese böyle görünür.",
+  yer: "Boş bir yere dokun, yerin anında ayrılır.",
+  ulasim: "Okuldan grupla mı çıkıyorsun, sonradan mı geliyorsun?",
+  film: "En fazla 3 film seç. Kararsızsan rastgele seçtir.",
+  yemek: "Listede yoksa “Kendin yaz” ile ekle.",
+  minibar: "Getirebileceğin bir ya da birkaç şey seç.",
+  muzik: "Kuyruktaki bir şarkıya oy ver ya da kendi şarkını ekle.",
+  oyun: "Ekran turuncu olunca dokun; 5 tur yeter.",
+  lobi: "Hazır mesajlardan birine dokunman yeterli.",
+  kurallar: "Kısaca oku, iki kutuyu işaretle."
+};
+const bigOpt = (name, value, title, sub, on) => `<label class="bigopt"><input type="radio" name="${name}" value="${esc(value)}"${on ? " checked" : ""}><span><b>${esc(title)}</b><small>${esc(sub)}</small></span></label>`;
+const WIZ = {
+  profil: me => `<form data-sub="profile"><div class="grid2"><label class="field">Ad soyad<input name="name" maxlength="32" value="${esc(me.name)}" required></label><label class="field">Sınıf / şube<input name="cls" maxlength="10" value="${esc(me.cls || "")}" required></label></div><input type="hidden" name="color" value="${esc(me.color)}"><button class="btn gh sm" style="margin-top:12px" type="submit">Kaydet</button></form>`,
+  yer: me => {
+    const sm = spotMap(), off = new Set(S.cfg.spotsOff || []), day = me.stay === "gunubirlik";
+    return `<div class="wspots">${SPOTS.map(s => { const t = sm.get(s.id), mine = t && t.uid === uid(), dis = day || (t && !mine) || off.has(s.id); return `<button type="button" class="wspot${mine ? " mine" : t ? " taken" : ""}" data-act="wizSpot" data-id="${s.id}"${dis ? " disabled" : ""}><b>${s.id}</b><span>${esc(s.name)}</span><small>${mine ? "Senin yerin" : t ? esc(t.name) : off.has(s.id) ? "Kapalı" : "Boş"}</small></button>`; }).join("")}</div>
+      <div class="row" style="margin-top:12px"><a class="btn gh sm" href="#/plan">${ic("map")} Planda gör</a>${day ? `<span class="badge ok">Günübirlik kalıyorsun</span><button class="btn gh sm" data-act="stay" data-v="gece">Gece kalacağım</button>` : `<button class="btn gh sm" data-act="stay" data-v="gunubirlik">Günübirlik kalacağım</button>`}</div>`;
+  },
+  ulasim: me => `<div class="bigopts" data-chg="tr">${bigOpt("from", "okul", "Okuldan birlikte çıkıyorum", "Son zilden sonra grupla yola çıkıyoruz", me.from === "okul")}${bigOpt("from", "sonra", "Sonradan geleceğim", "Geleceğin saati yazarsın", me.from === "sonra")}</div>
+    ${me.from === "sonra" ? `<label class="field" data-chg="tr" style="max-width:220px">Kaçta gelirsin?<input type="time" name="late" value="${esc(me.late || "")}"></label>` : ""}`,
+  film: me => {
+    const mine = me.films || [], order = [...allFilms()].sort((a, b) => (mine.includes(b.id) - mine.includes(a.id)) || (filmVotes(b.id) - filmVotes(a.id)));
+    return `<div class="row" style="justify-content:space-between"><span class="badge${mine.length ? " ok" : ""}">${mine.length} / 3 seçildi</span><div class="row"><button type="button" class="btn gh sm" data-act="wizRandomFilm">${ic("dice")} Rastgele seç</button><a class="btn gh sm" href="#/sinema">${ic("search")} IMDb'de ara</a></div></div>
+      <div class="chips" style="margin-top:12px" data-chg="films">${order.slice(0, 20).map(f => chip("films", f.id, `${f.t}${f.y ? " · " + f.y : ""}`, "checkbox", mine.includes(f.id))).join("")}</div>`;
+  },
+  yemek: me => `<form data-chg="food" onsubmit="return false">${foodForm(me, false)}</form>`,
+  minibar: me => `<div class="chips" data-chg="bring">${BRING.map(b => chip("bring", b.id, b.t, "checkbox", (me.bring || []).includes(b.id))).join("")}</div><label class="field" data-chg="bring">Listede yoksa yaz<input name="bringOther" maxlength="60" value="${esc(me.bringOther || "")}" placeholder="Örn. mısır patlatma makinesi"></label>`,
+  muzik: () => {
+    const top = [...S.songs].filter(s => !s.played).sort((a, b) => (b.votes || []).length - (a.votes || []).length).slice(0, 4);
+    return `${top.length ? `<div class="list">${top.map(s => { const v = s.votes || [], on = v.includes(uid()); return `<div class="li"><div class="grow"><b>${esc(s.title)}</b><small>${esc(s.artist || "")} · ${esc(s.name)}</small></div><button class="btn ${on ? "" : "gh"} sm" data-act="vote" data-c="songs" data-id="${esc(s.id)}">${ic("up")} ${v.length}</button></div>`; }).join("")}</div>` : ""}
+      <form data-sub="song" class="wrow" style="margin-top:12px"><input class="in" name="title" maxlength="80" placeholder="Şarkı adı" required><input class="in" name="artist" maxlength="60" placeholder="Sanatçı"><button class="btn" type="submit">${ic("plus")} Ekle</button></form>`;
+  },
+  oyun: () => `<div id="wizgame"></div>`,
+  lobi: () => `<div class="chips">${QUICK.map(t => `<button type="button" class="qmsg" data-act="quickMsg" data-t="${esc(t)}">${esc(t)}</button>`).join("")}</div><form class="compose wcompose" data-sub="chat" style="margin-top:12px"><input class="in" name="text" maxlength="300" placeholder="Ya da kendin yaz…" autocomplete="off" aria-label="Mesaj"><button class="btn" type="submit" aria-label="Gönder">${ic("send")}</button></form>`,
+  kurallar: me => `<ol class="wrules">${RULES.map(r => `<li><b>${esc(r[0])}.</b> ${esc(r[1])}</li>`).join("")}</ol>
+    <div data-chg="rules" class="wchecks"><label class="check"><input type="checkbox" name="rulesOk"${me.rulesOk ? " checked" : ""}><span>Kuralları okudum, uyacağım.</span></label><label class="check"><input type="checkbox" name="parentsOk"${me.parentsOk ? " checked" : ""}><span>Ailem bu gece burada kalacağımı biliyor.</span></label></div>
+    <p class="small mut" style="margin-top:8px">Alerji ya da ${esc(CONFIG.host)}'a not için <a href="#/kurallar">Kurallar</a> sayfası.</p>`
+};
+const SIGS = {
+  profil: m => [m.name, m.cls],
+  yer: m => [m.spot, m.stay, S.spots.map(s => s.id + s.uid).join(), (S.cfg.spotsOff || []).join()],
+  ulasim: m => [m.from, m.late],
+  film: m => [(m.films || []).join(), S.films.length],
+  yemek: m => [m.dinner, m.breakfast, m.drink, m.stay],
+  minibar: m => [(m.bring || []).join(), m.bringOther],
+  muzik: m => [m.flags && m.flags.muzik, S.songs.map(s => s.id + (s.votes || []).length).join()],
+  oyun: m => [m.flags && m.flags.oyun],
+  lobi: m => [m.flags && m.flags.lobi],
+  kurallar: m => [m.rulesOk, m.parentsOk]
+};
+const wizSigNow = () => { const me = S.me, cur = wizCur(); return JSON.stringify([cur && cur.id, cur && SIGS[cur.id] ? SIGS[cur.id](me) : 0, required().map(s => s.ok(me) ? 1 : 0).join(""), me.status, S.cfg.resOpen]); };
+
+function wizHTML() {
+  const me = S.me, req = required(), cur = wizCur(); wizAt = cur ? cur.id : "_end";
+  const done = req.filter(s => s.ok(me)).length, i = cur ? req.indexOf(cur) : req.length, st = me.status;
+  const enter = (cur ? cur.id : "_end") !== wizShown ? " enter" : ""; wizShown = cur ? cur.id : "_end";
+  const dots = `<div class="wdots" role="list">${req.map(s => `<button type="button" role="listitem" class="${s.ok(me) ? "ok" : ""}${cur && s.id === cur.id ? " on" : ""}" data-act="wizJump" data-id="${s.id}" title="${esc(s.t)}" aria-label="${esc(s.t)}${s.ok(me) ? " (tamam)" : ""}"></button>`).join("")}</div>`;
+  const top = `<div class="wtop"><div class="row" style="justify-content:space-between"><b class="wcount">${cur ? `Adım ${i + 1} / ${req.length}` : "Pasaport tamam"}</b><span class="badge ${st === "approved" ? "ok" : st === "pending" ? "warn" : "acc"}">${done} / ${req.length} tamam</span></div>${dots}<div class="meter"><i style="width:${req.length ? done / req.length * 100 : 100}%"></i></div></div>`;
+  if (!cur) {
+    const body = st === "approved" ? `<h2>Rezervasyonun onaylandı</h2><p class="mut">Yerin hazır. Program, lobi ve oyunlar seni bekliyor.</p><div class="row" style="margin-top:14px"><a class="btn" href="#/program">Programa bak</a><a class="btn gh" href="#/lobi">Lobiye git</a></div>`
+      : st === "pending" ? `<h2>Gönderildi</h2><p class="mut">${esc(CONFIG.host)} onaylayınca burada ve ana sayfada görünür. Bu arada seçimlerini değiştirebilirsin.</p>`
+      : `<h2>Hepsi tamam</h2><p class="mut">Son adım: rezervasyonunu gönder. ${esc(CONFIG.host)} onaylayınca kesinleşir.</p>${S.cfg.resOpen === false ? `<p class="small" style="color:var(--warn);margin-top:10px">Rezervasyonlar şu an kapalı.</p>` : `<button class="btn wbtn" data-act="submitRes" style="margin-top:16px">Rezervasyonu gönder ${ic("arrow")}</button>`}`;
+    return `<div class="card wiz" id="wiz">${top}<div class="wbody wdone${enter}"><span class="wok">${ic("check")}</span>${body}</div></div>`;
+  }
+  const ok = cur.ok(me);
+  return `<div class="card wiz" id="wiz">${top}
+    <div class="wbody${enter}" data-step="${cur.id}"><div class="row" style="justify-content:space-between;align-items:flex-start"><div><h2>${esc(cur.t)}</h2><p class="mut small" style="margin-top:4px">${esc(WIZ_HINT[cur.id] || cur.d)}</p></div>${ok ? `<span class="badge ok">${ic("check")} Tamam</span>` : ""}</div><div style="margin-top:16px">${(WIZ[cur.id] || (() => `<a class="btn gh" href="#/${cur.r}">Bölüme git</a>`))(me)}</div></div>
+    <div class="wfoot"><button class="btn gh sm" data-act="wizBack"${i === 0 ? " disabled" : ""}>Geri</button><span class="sp"></span>${ok ? "" : `<button class="btn gh sm" data-act="wizNext">Sonra yap</button>`}<button class="btn" data-act="wizNext"${ok ? "" : " disabled"}>${i === req.length - 1 ? "Bitir" : "Devam"} ${ic("arrow")}</button></div></div>`;
+}
+
 VIEWS.pasaport = {
   t: "Pasaport",
   html() {
-    const me = S.me, req = required(), done = req.filter(s => s.ok(me)).length, all = done === req.length;
-    const st = me.status, pend = st === "pending", ok = st === "approved";
+    const me = S.me, req = required();
     if (me.host) return head("Pasaport", "Ev sahibi olarak pasaporta gerek yok. Misafirlerin ilerlemesini Yönetim panelinden takip edebilirsin.") + `<a class="btn" href="#/admin">Yönetim paneli</a>`;
-    return head("Pasaport", "Rezervasyonun, aşağıdaki adımların hepsi tamamlanınca gönderilebilir. Her adım ilgili bölümde bir şey yapmanı ister.", `<span class="badge ${ok ? "ok" : pend ? "warn" : "acc"}">${statusLabel(me)}</span>`) +
-      `<div class="card"><div class="row" style="justify-content:space-between"><div><h3>${done} / ${req.length} adım tamam</h3><p class="mut small">${all ? "Hepsi tamam, gönderebilirsin." : `${req.length - done} adım kaldı.`}</p></div>
-      ${ok ? `<span class="badge ok">${ic("check")} Onaylandı</span>` : pend ? `<span class="badge warn">Kaan'ın onayını bekliyor</span>` : `<button class="btn" data-act="submitRes"${all && S.cfg.resOpen !== false ? "" : " disabled"}>Rezervasyonu gönder</button>`}</div>
-      <div class="meter" style="margin-top:14px"><i style="width:${req.length ? done / req.length * 100 : 100}%"></i></div>
-      <div class="status"><div class="${st === "draft" ? "on" : "done"}">1 · Adımlar</div><div class="${pend ? "on" : ok ? "done" : ""}">2 · Gönderildi</div><div class="${ok ? "on" : ""}">3 · Onaylandı</div></div>
-      ${S.cfg.resOpen === false && st === "draft" ? `<p class="small" style="color:var(--warn)">Rezervasyonlar şu an kapalı.</p>` : ""}</div>
-      <div class="steps" style="margin-top:16px">${req.map((s, i) => { const d = s.ok(me); return `<a class="step${d ? " done" : ""}" href="#/${s.r}"><div class="row"><span class="num">${d ? ic("check") : i + 1}</span>${d ? `<span class="badge ok">Tamam</span>` : `<span class="badge acc">Yapılacak</span>`}</div><div><h3>${esc(s.t)}</h3><p>${esc(s.d)}</p></div></a>`; }).join("")}</div>
-      ${STEPS.filter(s => !req.includes(s)).length ? `<h3 style="margin:24px 0 10px">İsteğe bağlı</h3><div class="steps">${STEPS.filter(s => !req.includes(s)).map(s => `<a class="step${s.ok(me) ? " done" : ""}" href="#/${s.r}"><h3>${esc(s.t)}</h3><p>${esc(s.d)}</p></a>`).join("")}</div>` : ""}`;
-  }
+    if (lastRoute !== "pasaport") wizAt = null;
+    const w = wizHTML(); wizSig = wizSigNow();
+    return head("Pasaport", "Adımları sırayla geç; her biri birkaç saniye sürer. Hepsi bitince rezervasyonunu gönderirsin.", `<span class="badge ${me.status === "approved" ? "ok" : me.status === "pending" ? "warn" : "acc"}">${statusLabel(me)}</span>`) + w +
+      `<details class="allsteps" style="margin-top:18px"><summary>Tüm adımlar ve bölümler</summary><div class="steps" style="margin-top:12px">${req.map((s, i) => { const d = s.ok(me); return `<a class="step${d ? " done" : ""}" href="#/${s.r}"><div class="row"><span class="num">${d ? ic("check") : i + 1}</span>${d ? `<span class="badge ok">Tamam</span>` : `<span class="badge acc">Yapılacak</span>`}</div><div><h3>${esc(s.t)}</h3><p>${esc(s.d)}</p></div></a>`; }).join("")}</div></details>`;
+  },
+  mount(main) {
+    if (wizGameStop) { wizGameStop(); wizGameStop = null; }
+    const el = $("#wizgame", main); if (el) { const g = GAMES[0]; wizGameStop = g.mount(el, v => saveScore(g, v)); }
+    return () => { if (wizGameStop) wizGameStop(); wizGameStop = null; };
+  },
+  live() { if (S.me.host) return; if (wizSigNow() === wizSig) return; if (typing()) { dirty = true; return; } renderView(); }
+};
+ACT.wizNext = () => wizNext();
+ACT.wizBack = () => { const req = required(), cur = wizCur(), i = cur ? req.indexOf(cur) : req.length; if (i > 0) wizGo(req[i - 1].id); };
+ACT.wizJump = b => wizGo(b.dataset.id);
+ACT.wizSpot = async b => { const id = b.dataset.id, t = spotMap().get(id); if (t && t.uid === uid()) { wizAuto("yer", 0); return; } await claimSpot(id); wizAuto("yer"); };
+ACT.wizRandomFilm = async () => {
+  const mine = S.me.films || []; if (mine.length >= 3) { toast("Zaten 3 film seçtin."); return; }
+  const pool = allFilms().filter(f => !mine.includes(f.id)), f = pool[Math.floor(Math.random() * pool.length)]; if (!f) return;
+  if (await patchMe({ films: [...mine, f.id] })) { toast("Rastgele seçildi: " + f.t); if (!mine.length) feed("film oylamasına katıldı", "film"); }
+};
+ACT.quickMsg = async b => {
+  if (Date.now() - lastSend < 1200) return; lastSend = Date.now();
+  try { await api.add("chat", { uid: uid(), name: S.me.name, color: S.me.color, text: String(b.dataset.t).slice(0, 300), at: Date.now() }); await flag("lobi"); toast("Mesajın lobiye gitti."); wizAuto("lobi", 300); } catch (e) { toast(errMsg(e)); }
 };
 ACT.submitRes = async b => {
   const me = S.me; if (required().some(s => !s.ok(me))) { toast("Önce tüm adımları tamamla."); return; }
@@ -374,7 +494,6 @@ function programItems() {
     [0, 21 * 60, "Film", f ? `${f.t}${c.filmFinal ? "" : " (oylamada önde)"}${f.dk ? `; bitiş yaklaşık ${hm(21 * 60 + f.dk)}` : ""}.` : "Sinema oylamasında kazanan film."],
     [0, 23 * 60 + 30, "Gece atıştırması", "Çay, çekirdek, sohbet; isteyene ikinci film."],
     [1, 90, "Sessiz saatler", "Işıklar kısılır, uyumak isteyene saygı."],
-    [1, tmin(c.bathFrom) ?? 525, "Banyo sırası başlar", "Saatini Banyo sırası bölümünden al."],
     [1, 10 * 60 + 30, "Kahvaltı", "Menemen, simit, peynir, zeytin, çay."],
     [1, 11 * 60 + 30, "Toparlama", "Görev kurasındaki işler yapılır."],
     [1, 12 * 60, "Check-out", "Şarj aletleri prizlerde unutulmaz."]
@@ -430,8 +549,9 @@ ACT.pick = b => { planSel = b.dataset.id; const t = spotMap().get(planSel); if (
 ACT.release = async () => { if (!S.me.spot) return; try { await api.release({ coll: "spots", id: S.me.spot, uid: uid(), field: "spot" }); toast("Yer bırakıldı."); } catch (e) { toast(errMsg(e)); } };
 ACT.stay = async b => {
   const v = b.dataset.v;
-  if (v === "gunubirlik") { if (S.me.spot) await api.release({ coll: "spots", id: S.me.spot, uid: uid(), field: "spot" }).catch(() => {}); if (S.me.bath) await api.release({ coll: "bath", id: S.me.bath, uid: uid(), field: "bath" }).catch(() => {}); }
+  if (v === "gunubirlik" && S.me.spot) await api.release({ coll: "spots", id: S.me.spot, uid: uid(), field: "spot" }).catch(() => {});
   await patchMe({ stay: v }); toast(v === "gece" ? "Gece kalıyorsun; şimdi yer seç." : "Günübirlik olarak işaretlendi.");
+  if (v === "gunubirlik") wizAuto("yer");
 };
 
 /* Ulaşım */
@@ -464,32 +584,10 @@ VIEWS.ulasim = {
   }
 };
 CHG.tr = async (el) => {
-  if (el.name === "from") { await patchMe({ from: el.value }); renderView(); }
+  if (el.name === "from") { await patchMe({ from: el.value }); renderView(); if (el.value === "okul") wizAuto("ulasim"); }
   else if (el.name === "tr") await patchMe({ tr: el.value });
   else if (el.name === "late") await patchMe({ late: el.value });
   else if (el.name === "pledge") await patchMe({ pledge: clamp(Math.round(+el.value || 0), 0, 2000) });
-};
-
-/* Banyo sırası */
-VIEWS.banyo = {
-  t: "Banyo sırası",
-  html() {
-    const c = S.cfg, from = tmin(c.bathFrom) ?? 525, to = tmin(c.bathTo) ?? 630, step = clamp(+c.bathStep || 15, 5, 60), me = S.me;
-    const slots = []; for (let t = from; t <= to; t += step) slots.push(hm(t).replace(":", ""));
-    const map = new Map(S.bath.map(b => [b.id, b]));
-    return head("Banyo sırası", "Misafirler için tek ortak banyo var. Sabah sıkışma olmasın diye herkes kendine bir saat alır; her saat bir kişiliktir.", stepBadge("banyo")) +
-      (me.stay === "gunubirlik" ? `<p class="empty">Günübirlik kaldığın için banyo saati gerekmiyor.</p>` :
-      `<div class="card"><div class="ch"><h3>Cumartesi sabahı · ${step} dakikalık aralar</h3>${me.bath ? `<span class="badge ok">Senin saatin: ${hm(tmin(me.bath.slice(0, 2) + ":" + me.bath.slice(2)) || 0)}</span>` : `<span class="badge acc">Saat seçmedin</span>`}</div>
-      <div class="slots">${slots.map(s => { const b = map.get(s), mine = b && b.uid === uid(); return `<button class="slot ${mine ? "mine" : b ? "taken" : "free"}" data-act="bath" data-id="${s}"${b && !mine ? " disabled" : ""}><time>${s.slice(0, 2)}:${s.slice(2)}</time><span>${mine ? "Senin · bırakmak için dokun" : b ? esc(b.name) : "Boş"}</span></button>`; }).join("")}</div>
-      <p class="mut small" style="margin-top:14px">Duş için yaklaşık 10 dakika; havlunu getirmeyi unutma.</p></div>`);
-  }
-};
-ACT.bath = async b => {
-  const id = b.dataset.id, cur = S.bath.find(x => x.id === id);
-  try {
-    if (cur && cur.uid === uid()) { await api.release({ coll: "bath", id, uid: uid(), field: "bath" }); toast("Banyo saati bırakıldı."); }
-    else { await api.claim({ coll: "bath", id, prev: S.me.bath, payload: { uid: uid(), name: S.me.name, at: Date.now() }, field: "bath" }); toast(`Banyo saatin: ${id.slice(0, 2)}:${id.slice(2)}`); }
-  } catch (e) { toast(errMsg(e)); }
 };
 
 /* Kurallar */
@@ -510,30 +608,112 @@ VIEWS.kurallar = {
       <div class="card" style="margin-top:16px"><h3>Sık sorulanlar</h3><div class="list" style="margin-top:12px">${FAQ.map(q => `<details class="li" style="display:block"><summary style="cursor:pointer;font-weight:700">${esc(q[0])}</summary><p class="mut small" style="margin-top:8px">${esc(q[1])}</p></details>`).join("")}</div></div>`;
   }
 };
-CHG.rules = async el => { await patchMe({ [el.name]: el.checked }); };
+CHG.rules = async el => { if (await patchMe({ [el.name]: el.checked })) wizAuto("kurallar", 450); };
 SUB.priv = async (f, fd) => { try { await api.set("private/" + uid(), { catAllergy: String(fd.get("catAllergy") || ""), allergy: String(fd.get("allergy") || "").slice(0, 120), note: String(fd.get("note") || "").slice(0, 300), at: Date.now() }, true); toast("Kaydedildi; sadece ev sahibi görür."); } catch (e) { toast(errMsg(e)); } };
 
 /* Sinema */
-let marSel = null, genre = "";
+let marSel = null, genre = "", filmMore = false;
+let imq = "", imRes = null, imErr = "", imBusy = false, imPick = null, imT = 0, imSeq = 0;
+let rnd = { g: [], dur: "", era: "", lang: "", src: "all" }, rndRes = null, spinning = false;
+const kindTR = k => ({ movie: "Film", tvMovie: "TV filmi", tvSeries: "Dizi", tvMiniSeries: "Mini dizi", short: "Kısa film", video: "Video", videoGame: "Oyun" })[k] || "";
+const posterBox = (f, cls = "pc") => { const p = posterOf(f); return `<div class="${cls}${p ? " img" : ""}" style="--fc:${GENRE_COLORS[f.g] || "#334155"}${p ? `;--pi:url(&quot;${esc(cssUrl(p))}&quot;)` : ""}">`; };
+function filmCard(f, mine, lead, max) {
+  const v = filmVotes(f.id);
+  return `<label class="film" data-fid="${esc(f.id)}"><input type="checkbox" name="films" value="${esc(f.id)}"${mine.includes(f.id) ? " checked" : ""}><span class="sel">${ic("check")}</span>${lead && lead.id === f.id ? `<span class="badge top1">${S.cfg.filmFinal ? "Gösterimde" : "Önde"}</span>` : ""}${posterBox(f)}<b>${esc(f.t)}</b><small>${filmMeta(f)}</small></div><div class="fb"><p>${esc(f.w || "")}</p><div class="vr"><div class="meter"><i style="width:${v / max * 100}%"></i></div>${v} oy</div></div></label>`;
+}
+const findExisting = p => allFilms().find(f => (p.id && imdbOf(f) === p.id) || (fold(f.t) === fold(p.t) && (!p.y || !f.y || Math.abs(+f.y - +p.y) <= 1)));
+function imOutHTML() {
+  const manual = imq.trim().length >= 2 ? `<button type="button" class="btn gh sm" style="margin-top:10px" data-act="imManual">“${esc(imq.trim().slice(0, 40))}” adıyla elle ekle</button>` : "";
+  if (imPick) {
+    const p = imPick, ex = findExisting(p);
+    const headP = `<div class="impick">${p.img ? `<img src="${esc(p.img)}" alt="" loading="lazy">` : `<span class="noimg">${ic("film")}</span>`}<div class="grow"><b>${esc(p.t)}</b><small class="mut">${[p.y, kindTR(p.kind), p.stars].filter(Boolean).map(esc).join(" · ")}</small>${p.id ? `<a class="small" href="${imdbUrl(p.id)}" target="_blank" rel="noopener">IMDb'de aç</a>` : ""}</div></div>`;
+    if (ex) return headP + `<p class="small mut" style="margin-top:10px">Bu film zaten listede.</p><div class="row" style="margin-top:10px">${(S.me.films || []).includes(ex.id) ? `<span class="badge ok">${ic("check")} Oy verdin</span>` : `<button class="btn" type="button" data-act="voteFilm" data-id="${esc(ex.id)}">Oy ver</button>`}<button class="btn gh" type="button" data-act="imCancel">Geri</button></div>`;
+    return headP + `<form data-sub="imAdd" data-chg="imp" style="margin-top:12px">
+      ${p.id ? "" : `<div class="grid2"><label class="field">Film adı<input name="t" maxlength="60" value="${esc(p.t)}" required></label><label class="field">Yıl<input name="y" type="number" min="1900" max="2030" inputmode="numeric" value="${esc(p.y || "")}"></label></div>`}
+      <div class="field">Tür<span class="h">Rastgele seçicide kullanılır</span><div class="chips">${GENRES.map(g => chip("g", g, g, "radio", p.g === g)).join("")}</div></div>
+      <div class="row" style="margin-top:12px;align-items:flex-end"><label class="field" style="margin:0;max-width:160px">Süre (dk)<input name="dk" type="number" min="40" max="300" inputmode="numeric" value="${esc(p.dk || "")}" placeholder="İsteğe bağlı"></label><label class="check" style="margin:0 0 10px"><input type="checkbox" name="tr"${p.tr ? " checked" : ""}><span>Yerli film</span></label></div>
+      <div class="row" style="margin-top:12px"><button class="btn" type="submit">${ic("plus")} Ekle ve oy ver</button><button class="btn gh" type="button" data-act="imCancel">Geri</button></div></form>`;
+  }
+  if (imBusy) return `<p class="mut small">IMDb'de aranıyor…</p>`;
+  if (imErr) return `<p class="small" style="color:var(--warn)">${esc(imErr)}</p>${manual}`;
+  if (!imRes) return `<p class="mut small">En az 2 harf yaz; sonuçlar IMDb'den gelir.</p>`;
+  if (!imRes.length) return `<p class="mut small">IMDb'de sonuç yok.</p>${manual}`;
+  return `<div class="imres">${imRes.map((r, i) => `<button type="button" class="imr" data-act="imPick" data-i="${i}">${r.img ? `<img src="${esc(r.img)}" alt="" loading="lazy">` : `<span class="noimg">${ic("film")}</span>`}<span class="grow"><b>${esc(r.t)}</b><small>${[r.y, kindTR(r.kind)].filter(Boolean).map(esc).join(" · ")}</small><small class="dim">${esc(r.stars)}</small></span></button>`).join("")}</div>${manual}`;
+}
+const imOut = () => { const o = $("#imout"); if (o) o.innerHTML = imOutHTML(); };
+async function imRun() {
+  const q = imq.trim(), seq = ++imSeq; imPick = null; imErr = "";
+  if (q.length < 2) { imRes = null; imBusy = false; imOut(); return; }
+  imBusy = true; imOut();
+  try {
+    const r = await imdbSearch(q); if (seq !== imSeq) return;
+    imRes = [...r].sort((a, b) => isMovie(b) - isMovie(a)).slice(0, 8);
+  } catch (e) { if (seq !== imSeq) return; imRes = null; imErr = "IMDb'ye şu an ulaşılamıyor. Filmi aşağıdan elle ekleyebilirsin."; }
+  imBusy = false; imOut();
+}
+function rndCands() {
+  const mine = S.me.films || [];
+  return allFilms().filter(f => (!rnd.g.length || rnd.g.includes(f.g))
+    && (!rnd.dur || (f.dk && (rnd.dur === "kisa" ? f.dk < 100 : rnd.dur === "orta" ? f.dk >= 100 && f.dk <= 135 : f.dk > 135)))
+    && (!rnd.era || (f.y && (rnd.era === "yeni" ? f.y >= 2015 : rnd.era === "orta" ? f.y >= 2000 && f.y < 2015 : f.y < 2000)))
+    && (!rnd.lang || (rnd.lang === "tr" ? f.lang === "tr" : f.lang !== "tr"))
+    && (rnd.src === "voted" ? filmVotes(f.id) > 0 : rnd.src === "sug" ? !!f.custom : rnd.src === "notmine" ? !mine.includes(f.id) : true));
+}
+function rndResultHTML(f) {
+  if (!f) return "";
+  const mine = (S.me.films || []).includes(f.id), im = imdbOf(f);
+  return `<div class="rres">${posterBox(f, "rpo")}</div><div class="grow"><span class="badge acc">Bu gecenin filmi</span><h3 style="margin-top:8px">${esc(f.t)}</h3><p class="mut small">${filmMeta(f)}</p><p class="small" style="margin-top:6px">${esc(f.w || "")}</p>
+    <div class="row" style="margin-top:12px">${mine ? `<span class="badge ok">${ic("check")} Oy verdin</span>` : `<button class="btn sm" type="button" data-act="voteFilm" data-id="${esc(f.id)}">Oy ver</button>`}<button class="btn gh sm" type="button" data-act="spin">${ic("dice")} Tekrar</button>${im ? `<a class="btn gh sm" href="${imdbUrl(im)}" target="_blank" rel="noopener">IMDb</a>` : ""}</div></div></div>`;
+}
+const opts = (name, list, cur) => list.map(([v, t]) => chip(name, v, t, "radio", cur === v)).join("");
 VIEWS.sinema = {
   t: "Sinema",
   html() {
     const me = S.me, films = allFilms(), mine = me.films || [], f = showFilm(), max = Math.max(1, ...films.map(x => filmVotes(x.id)));
     const ranked = films.map(x => [x, filmVotes(x.id)]).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
-    const genres = [...new Set(films.map(x => x.g))];
+    const genres = [...GENRES.filter(g => films.some(x => x.g === g)), ...(films.some(x => x.g === "Öneri") ? ["Öneri"] : [])];
+    const list = films.filter(x => !genre || x.g === genre).sort((a, b) => (filmVotes(b.id) - filmVotes(a.id)));
+    const shown = filmMore || genre ? list : list.slice(0, 12);
     if (marSel === null) marSel = f && f.dk ? [f.id] : [];
-    return head("Sinema", "En fazla 3 film seç. Oylar canlı sayılır; kesin kararı ev sahibi verir. Listede yoksa kendi önerini ekle.", stepBadge("film")) +
-      `<div class="card" style="margin-bottom:16px;background:linear-gradient(120deg,color-mix(in srgb,${f ? GENRE_COLORS[f.g] || "#334155" : "#334155"} 40%,var(--sf)),var(--sf))"><div class="row" style="justify-content:space-between"><div><span class="badge ${S.cfg.filmFinal ? "ok" : "acc"}">${S.cfg.filmFinal ? "Gösterimde" : f ? "Oylamada önde" : "Oylama sürüyor"}</span><h2 style="margin-top:10px">${f ? esc(f.t) : "Henüz oy yok"}</h2><p class="mut" style="margin-top:4px">${f ? [f.y, f.g, f.dk ? f.dk + " dk" : ""].filter(Boolean).join(" · ") : "İlk oyu sen ver."}</p></div><div style="text-align:right"><p class="mut small">Başlangıç</p><b style="font-size:30px">21:00</b>${f && f.dk ? `<p class="mut small">Bitiş ${hm(21 * 60 + f.dk)}</p>` : ""}</div></div></div>
-      <div class="row" style="justify-content:space-between;margin-bottom:12px"><div class="chips" data-chg="genre">${chip("g", "", "Tümü", "radio", genre === "")}${genres.map(g => chip("g", g, g, "radio", genre === g)).join("")}</div><span class="badge${mine.length ? " ok" : ""}">${mine.length} / 3 seçildi</span></div>
-      <div class="films" data-chg="films">${films.filter(x => !genre || x.g === genre).map(x => { const v = filmVotes(x.id); return `<label class="film"><input type="checkbox" name="films" value="${esc(x.id)}"${mine.includes(x.id) ? " checked" : ""}><span class="sel">${ic("check")}</span>${f && f.id === x.id ? `<span class="badge top1">${S.cfg.filmFinal ? "Gösterimde" : "Önde"}</span>` : ""}<div class="pc" style="--fc:${GENRE_COLORS[x.g] || "#334155"}"><b>${esc(x.t)}</b><small>${[x.y, x.g, x.dk ? x.dk + " dk" : ""].filter(Boolean).map(esc).join(" · ")}</small></div><div class="fb"><p>${esc(x.w)}</p><div class="vr"><div class="meter"><i style="width:${v / max * 100}%"></i></div>${v} oy</div></div></label>`; }).join("")}</div>
-      <div class="cols" style="margin-top:16px"><div class="card"><h3>Maraton planlayıcı</h3><p class="mut small" style="margin-top:4px">Film seç, başlangıcı ayarla; aralarda 10 dakika mola.</p>
-        <div class="chips" style="margin-top:12px" data-chg="mar">${films.filter(x => x.dk).map(x => chip("m", x.id, x.t, "checkbox", marSel.includes(x.id))).join("")}</div>
+    const cands = rndCands(), mineSug = S.films.filter(x => x.uid === uid()), rf = allFilms().find(x => x.id === rndRes);
+    return head("Sinema", "En fazla 3 film seç. Listede yoksa IMDb'den ekle; kararsızsan rastgele seçiciye bırak. Kesin kararı ev sahibi verir.", stepBadge("film")) +
+      `<div class="card lead">${f ? posterBox(f, "lpo") + `</div>` : ""}<div class="grow"><span class="badge ${S.cfg.filmFinal ? "ok" : "acc"}">${S.cfg.filmFinal ? "Gösterimde" : f ? "Oylamada önde" : "Oylama sürüyor"}</span><h2 style="margin-top:10px">${f ? esc(f.t) : "Henüz oy yok"}</h2><p class="mut" style="margin-top:4px">${f ? filmMeta(f) + ` · ${filmVotes(f.id)} oy` : "İlk oyu sen ver."}</p></div><div class="lt"><p class="mut small">Başlangıç</p><b>21:00</b>${f && f.dk ? `<p class="mut small">Bitiş ~${hm(21 * 60 + f.dk)}</p>` : ""}</div></div>
+      <div class="grid2" style="margin-top:16px;align-items:start">
+        <div class="card"><h3>${ic("search")} IMDb'den film ekle</h3><p class="mut small" style="margin-top:4px">İstediğin filmi ara ve seç; listeye eklenir, oyun ona gider.</p>
+          <input class="in" id="imq" type="search" enterkeyhint="search" placeholder="Film adı yaz…" value="${esc(imq)}" autocomplete="off" style="margin-top:12px" aria-label="IMDb'de film ara">
+          <div id="imout" style="margin-top:12px">${imOutHTML()}</div>
+          ${mineSug.length ? `<h3 style="margin-top:16px;font-size:15px">Senin eklediklerin</h3><div class="list" style="margin-top:8px">${mineSug.map(x => `<div class="li"><div class="grow"><b>${esc(x.title)}</b><small>${[x.year, x.genre].filter(Boolean).map(esc).join(" · ") || "Öneri"}</small></div><button class="btn gh sm" type="button" data-act="delFilm" data-id="${esc(x.id)}" aria-label="Sil">${ic("trash")}</button></div>`).join("")}</div>` : ""}</div>
+        <form class="card" data-chg="rnd" onsubmit="return false"><div class="ch"><h3>${ic("dice")} Rastgele film seçici</h3><span class="badge${cands.length ? "" : " warn"}">${cands.length} uygun</span></div>
+          <div class="field">Tür<div class="chips">${chip("rg", "", "Hepsi", "checkbox", !rnd.g.length)}${genres.map(g => chip("rg", g, g, "checkbox", rnd.g.includes(g))).join("")}</div></div>
+          <div class="field">Süre<div class="chips">${opts("rd", [["", "Fark etmez"], ["kisa", "Kısa · 100 dk altı"], ["orta", "Orta · 100–135 dk"], ["uzun", "Uzun · 135 dk üstü"]], rnd.dur)}</div></div>
+          <div class="field">Dönem<div class="chips">${opts("re", [["", "Fark etmez"], ["yeni", "2015 ve sonrası"], ["orta", "2000–2014"], ["klasik", "2000 öncesi"]], rnd.era)}</div></div>
+          <div class="field">Dil<div class="chips">${opts("rl", [["", "Fark etmez"], ["tr", "Yerli"], ["en", "Yabancı"]], rnd.lang)}</div></div>
+          <div class="field">Havuz<div class="chips">${opts("rs", [["all", "Tüm liste"], ["voted", "Oy alanlar"], ["sug", "Eklenenler"], ["notmine", "Oy vermediklerim"]], rnd.src)}</div></div>
+          <button type="button" id="spinbtn" class="btn block" data-act="spin" style="margin-top:16px"${cands.length && !spinning ? "" : " disabled"}>${ic("dice")} ${cands.length ? "Çevir" : "Bu kriterlere uyan film yok"}</button>
+          <div id="rndout" class="rout">${rf ? rndResultHTML(rf) : ""}</div></form>
+      </div>
+      <div class="row" style="justify-content:space-between;margin:22px 0 12px"><div class="chips" data-chg="genre">${chip("g", "", "Tümü", "radio", genre === "")}${genres.map(g => chip("g", g, g, "radio", genre === g)).join("")}</div><span class="badge${mine.length ? " ok" : ""}">${mine.length} / 3 seçildi</span></div>
+      <div class="films" data-chg="films">${shown.map(x => filmCard(x, mine, f, max)).join("")}</div>
+      ${shown.length < list.length ? `<button class="btn gh block" style="margin-top:12px" data-act="filmMore">Tüm filmleri göster (${list.length})</button>` : ""}
+      <div class="cols" style="margin-top:16px"><div class="card"><h3>Maraton planlayıcı</h3><p class="mut small" style="margin-top:4px">Film seç, başlangıcı ayarla; aralarda 10 dakika mola. Süreler yaklaşık.</p>
+        <div class="chips" style="margin-top:12px" data-chg="mar">${films.filter(x => x.dk && (marSel.includes(x.id) || filmVotes(x.id) || mine.includes(x.id))).map(x => chip("m", x.id, x.t, "checkbox", marSel.includes(x.id))).join("") || `<p class="mut small">Oy alan filmler burada görünür.</p>`}</div>
         <label class="field" style="max-width:200px">Başlangıç<input type="time" id="mst" value="21:00" data-chg="mar"></label><div id="msc" style="margin-top:12px"></div></div>
-      <div class="stack"><div class="card"><h3>Sıralama</h3>${ranked.length ? ranked.slice(0, 8).map(([x, v], i) => `<div class="rank"><span class="n">${i + 1}</span><div class="grow"><b>${esc(x.t)}</b><small>${esc(x.g)}</small></div><b>${v}</b></div>`).join("") : `<p class="mut small" style="margin-top:8px">Henüz oy yok.</p>`}</div>
-        <form class="card" data-sub="film"><h3>Film öner</h3><div class="row" style="margin-top:10px;flex-wrap:nowrap"><input class="in" name="title" maxlength="60" placeholder="Film adı" required><button class="btn" type="submit" aria-label="Ekle">${ic("plus")}</button></div>
-        ${S.films.filter(x => x.uid === uid()).map(x => `<div class="li" style="margin-top:8px"><div class="grow"><b>${esc(x.title)}</b><small>Senin önerin</small></div><button class="btn gh sm" type="button" data-act="delFilm" data-id="${esc(x.id)}" aria-label="Sil">${ic("trash")}</button></div>`).join("")}</form></div></div>`;
+      <div class="card"><h3>Sıralama</h3>${ranked.length ? ranked.slice(0, 10).map(([x, v], i) => `<div class="rank"><span class="n">${i + 1}</span><div class="grow"><b>${esc(x.t)}</b><small>${esc(x.g)}</small></div><b>${v}</b></div>`).join("") : `<p class="mut small" style="margin-top:8px">Henüz oy yok.</p>`}</div></div>`;
   },
-  mount() { marCalc(); }
+  mount(main) {
+    marCalc();
+    const q = $("#imq", main);
+    if (q) {
+      q.addEventListener("input", () => { imq = q.value; clearTimeout(imT); imT = setTimeout(imRun, 380); });
+      q.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); clearTimeout(imT); imq = q.value; imRun(); q.blur(); } });
+    }
+    // Afişleri IMDb'den getir (önbellekte olmayanlar için).
+    $$(".film[data-fid], .lead", main).forEach(el => {
+      const id = el.dataset.fid || (showFilm() || {}).id, f = allFilms().find(x => x.id === id);
+      if (!f || f.poster || cachedFilm(f.id)) return;
+      resolveFilm(f).then(v => { if (!v || !v.img) return; const box = el.querySelector(".pc, .lpo"); if (box && box.isConnected) { box.style.setProperty("--pi", `url("${cssUrl(v.img)}")`); box.classList.add("img"); } });
+    });
+  }
 };
 function marCalc() {
   const o = $("#msc"); if (!o) return; const list = (marSel || []).map(id => allFilms().find(f => f.id === id)).filter(f => f && f.dk);
@@ -548,28 +728,85 @@ CHG.films = async (el) => {
 };
 CHG.genre = el => { genre = el.value; renderView(); };
 CHG.mar = el => { if (el.name === "m") { marSel = $$("input[name=m]:checked").map(i => i.value); } marCalc(); };
-SUB.film = async (f, fd) => { const t = String(fd.get("title") || "").trim().slice(0, 60); if (!t) return; try { await api.add("films", { title: t, uid: uid(), name: S.me.name, at: Date.now() }); f.reset(); toast("Önerin eklendi."); feed(`film önerdi: ${t}`, "film"); } catch (e) { toast(errMsg(e)); } };
-ACT.delFilm = async b => { try { await api.del("films/" + b.dataset.id); } catch (e) { toast(errMsg(e)); } };
+CHG.rnd = el => {
+  if (el.name === "rg") rnd.g = el.value === "" ? [] : $$("input[name=rg]:checked").map(i => i.value).filter(Boolean);
+  else ({ rd: () => rnd.dur = el.value, re: () => rnd.era = el.value, rl: () => rnd.lang = el.value, rs: () => rnd.src = el.value })[el.name]?.();
+  renderView();
+};
+CHG.imp = el => { if (!imPick) return; if (el.name === "g") imPick.g = el.value; else if (el.name === "dk") imPick.dk = el.value; else if (el.name === "tr") imPick.tr = el.checked; else if (el.name === "t") imPick.t = el.value; else if (el.name === "y") imPick.y = el.value; };
+ACT.filmMore = () => { filmMore = true; renderView(); };
+ACT.imPick = b => { const r = imRes && imRes[+b.dataset.i]; if (!r) return; imPick = { ...r }; imOut(); };
+ACT.imManual = () => { imPick = { id: "", t: imq.trim().slice(0, 60), y: "", img: "", stars: "", kind: "" }; imOut(); };
+ACT.imCancel = () => { imPick = null; imOut(); };
+ACT.voteFilm = async b => {
+  const id = b.dataset.id, prev = S.me.films || [];
+  if (prev.includes(id)) { toast("Bu filme zaten oy verdin."); return; }
+  if (prev.length >= 3) { toast("En fazla 3 film; önce birini çıkar."); return; }
+  if (await patchMe({ films: [...prev, id] })) { toast("Oyun eklendi."); if (!prev.length) feed("film oylamasına katıldı", "film"); imPick = null; imOut(); }
+};
+SUB.imAdd = async (f, fd) => {
+  const p = imPick; if (!p) return;
+  const t = String(p.id ? p.t : fd.get("t") || "").trim().slice(0, 60), y = Math.round(+(p.id ? p.y : fd.get("y")) || 0), g = String(fd.get("g") || ""), dk = clamp(Math.round(+fd.get("dk") || 0), 0, 300);
+  if (!t) { toast("Film adı gerekli."); return; }
+  const btn = f.querySelector("button[type=submit]"); if (btn) btn.disabled = true;
+  try {
+    const id = await api.add("films", { title: t, uid: uid(), name: S.me.name, at: Date.now(), year: y >= 1900 ? y : "", genre: GENRES.includes(g) ? g : "", dk: dk >= 40 ? dk : null, lang: fd.get("tr") ? "tr" : "en", imdb: p.id || "", poster: p.img || "", stars: String(p.stars || "").slice(0, 80) });
+    const prev = S.me.films || [];
+    if (prev.length < 3) { await patchMe({ films: [...prev, "c_" + id] }); toast(`${t} eklendi ve oyun verildi.`); }
+    else toast(`${t} eklendi. 3 oyun dolu olduğu için oy verilmedi.`);
+    feed(`film önerdi: ${t}`, "film");
+    imPick = null; imRes = null; imq = ""; renderView();
+  } catch (e) { toast(errMsg(e)); if (btn) btn.disabled = false; }
+};
+ACT.delFilm = async b => { try { await api.del("films/" + b.dataset.id); const id = "c_" + b.dataset.id; if ((S.me.films || []).includes(id)) await patchMe({ films: (S.me.films || []).filter(x => x !== id) }, true); } catch (e) { toast(errMsg(e)); } };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+ACT.spin = async () => {
+  if (spinning) return; const c = rndCands(), out = $("#rndout"), btn = $("#spinbtn"); if (!c.length || !out) return;
+  spinning = true; if (btn) btn.disabled = true;
+  const pick = c[Math.floor(Math.random() * c.length)];
+  out.innerHTML = `<div class="roll"><b id="rollt"></b></div>`;
+  const rt = $("#rollt"), n = Math.min(16, 6 + c.length);
+  for (let i = 0; i < n; i++) { const x = i === n - 1 ? pick : c[Math.floor(Math.random() * c.length)]; if (rt) rt.textContent = x.t; await sleep(45 + i * i * 2.2); }
+  rndRes = pick.id; spinning = false; if (btn) btn.disabled = false;
+  const o2 = $("#rndout"); if (o2) o2.innerHTML = rndResultHTML(pick);
+  if (!pick.poster && !cachedFilm(pick.id)) resolveFilm(pick).then(v => { if (v && v.img && rndRes === pick.id) { const o3 = $("#rndout"); if (o3) o3.innerHTML = rndResultHTML(pick); } });
+};
 
 /* Yemek */
+let ownOpen = {};
+function foodGroup(name, list, cur, ph) {
+  const own = isOwn(cur), open = own || ownOpen[name];
+  return `<div class="chips">${list.map(x => chip(name, x.id, x.t, "radio", cur === x.id && !open)).join("")}${chip(name, "__own", "✎ Kendin yaz", "radio", !!open)}</div>${open ? `<input class="in" style="margin-top:10px;max-width:360px" name="${name}Own" maxlength="40" value="${esc(own ? cur.slice(1) : "")}" placeholder="${esc(ph)}" aria-label="Kendi seçeneğin">` : ""}`;
+}
+function foodForm(me, note = true) {
+  return `<h3>Akşam yemeği</h3><div style="margin-top:12px">${foodGroup("dinner", DINNER, me.dinner, "Örn. mantı, tantuni, ev yemeği")}</div>
+    ${note ? `<label class="field">Sipariş notu<span class="h">Örn. karışık pizza, acısız dürüm</span><input name="dinnerNote" maxlength="60" value="${esc(me.dinnerNote || "")}"></label>` : ""}
+    ${me.stay === "gunubirlik" ? "" : `<h3 style="margin-top:22px">Kahvaltı</h3><div style="margin-top:12px">${foodGroup("breakfast", BREAKFAST, me.breakfast, "Örn. poğaça, gözleme")}</div>
+    <h3 style="margin-top:22px">İçecek</h3><div style="margin-top:12px">${foodGroup("drink", DRINK, me.drink, "Örn. salep, limonata")}</div>`}`;
+}
 VIEWS.yemek = {
   t: "Yemek",
   html() {
-    const me = S.me, d = showDinner(), all = S.members, max = Math.max(1, ...DINNER.map(x => all.filter(m => m.dinner === x.id).length));
-    const cnt = (k, v) => all.filter(m => m[k] === v).length;
-    const notes = all.filter(m => m.dinnerNote);
-    return head("Yemek", "Akşam yemeği 19:30'da oylamada kazanan sipariş edilir. Cumartesi kahvaltısı evde hazırlanır.", stepBadge("yemek")) +
-      `<div class="cols"><form class="card" data-chg="food" onsubmit="return false"><h3>Akşam yemeği</h3><div class="chips" style="margin-top:12px">${DINNER.map(x => chip("dinner", x.id, x.t, "radio", me.dinner === x.id)).join("")}</div>
-        <label class="field">Sipariş notu<span class="h">Örn. karışık pizza, acısız dürüm</span><input name="dinnerNote" maxlength="60" value="${esc(me.dinnerNote || "")}"></label>
-        ${me.stay === "gunubirlik" ? "" : `<h3 style="margin-top:22px">Kahvaltı</h3><div class="chips" style="margin-top:12px">${BREAKFAST.map(x => chip("breakfast", x.id, x.t, "radio", me.breakfast === x.id)).join("")}</div>
-        <div class="field">İçecek<div class="chips">${DRINK.map(x => chip("drink", x.id, x.t, "radio", me.drink === x.id)).join("")}</div></div>`}</form>
-      <div class="stack"><div class="card"><div class="ch"><h3>Akşam oylaması</h3>${S.cfg.dinnerFinal ? `<span class="badge ok">Karar: ${esc(d.t)}</span>` : d ? `<span class="badge acc">Önde: ${esc(d.t)}</span>` : ""}</div>
-        <div class="bars">${DINNER.map(x => { const v = all.filter(m => m.dinner === x.id).length; return `<div class="bar${d && d.id === x.id ? " win" : ""}"><span>${esc(x.t)}</span><div class="meter"><i style="width:${v / max * 100}%"></i></div><b>${v}</b></div>`; }).join("")}</div></div>
-      <div class="card"><h3>Sipariş özeti</h3><dl class="kv" style="margin-top:12px">${BREAKFAST.filter(x => x.id !== "yok").map(x => `<dt>${esc(x.t)}</dt><dd>${cnt("breakfast", x.id)} kişi</dd>`).join("")}${DRINK.map(x => `<dt>${esc(x.t)}</dt><dd>${cnt("drink", x.id)} kişi</dd>`).join("")}</dl>
+    const me = S.me, d = showDinner(), T = tally("dinner", DINNER), max = Math.max(1, ...T.map(x => x.n)), fin = S.cfg.dinnerFinal;
+    const TB = tally("breakfast", BREAKFAST).filter(x => x.id !== "yok"), TD = tally("drink", DRINK), notes = S.members.filter(m => m.dinnerNote);
+    const win = x => fin ? fold(optLabel(DINNER, fin)) === fold(x.t) : d && d.k === x.k;
+    return head("Yemek", "Akşam yemeği 19:30'da oylamada kazanan sipariş edilir. Cumartesi kahvaltısı evde hazırlanır. Listede yoksa kendin yaz.", stepBadge("yemek")) +
+      `<div class="cols"><form class="card" data-chg="food" onsubmit="return false">${foodForm(me)}</form>
+      <div class="stack"><div class="card"><div class="ch"><h3>Akşam oylaması</h3>${fin ? `<span class="badge ok">Karar: ${esc(d.t)}</span>` : d ? `<span class="badge acc">Önde: ${esc(d.t)}</span>` : ""}</div>
+        ${T.length ? `<div class="bars">${T.map(x => `<div class="bar${win(x) ? " win" : ""}"><span>${esc(x.t)}</span><div class="meter"><i style="width:${x.n / max * 100}%"></i></div><b>${x.n}</b></div>`).join("")}</div>` : `<p class="mut small" style="margin-top:8px">Henüz oy yok; ilk seçimi sen yap.</p>`}</div>
+      <div class="card"><h3>Sipariş özeti</h3>${TB.length || TD.length ? `<dl class="kv" style="margin-top:12px">${TB.map(x => `<dt>${esc(x.t)}</dt><dd>${x.n} kişi</dd>`).join("")}${TD.map(x => `<dt>${esc(x.t)}</dt><dd>${x.n} kişi</dd>`).join("")}</dl>` : `<p class="mut small" style="margin-top:8px">Henüz kahvaltı ve içecek tercihi yok.</p>`}
         ${notes.length ? `<h3 style="margin-top:16px">Notlar</h3><div class="list" style="margin-top:8px">${notes.map(m => `<div class="li">${av(m, "sm")}<div class="grow"><b>${esc(m.name)}</b><small>${esc(m.dinnerNote)}</small></div></div>`).join("")}</div>` : ""}</div></div></div>`;
   }
 };
-CHG.food = async el => { if (el.type === "radio") { await patchMe({ [el.name]: el.value }); } else await patchMe({ [el.name]: String(el.value).slice(0, 60) }); };
+CHG.food = async el => {
+  const n = el.name;
+  if (el.type === "radio") {
+    if (el.value === "__own") { ownOpen[n] = true; renderView(); const i = $(`input[name="${n}Own"]`); if (i) i.focus(); return; }
+    ownOpen[n] = false; await patchMe({ [n]: el.value }); return;
+  }
+  if (n.endsWith("Own")) { const k = n.slice(0, -3), t = String(el.value).replace(/\s+/g, " ").trim().slice(0, 40); if (t) await patchMe({ [k]: OWN + t }); return; }
+  if (n === "dinnerNote") await patchMe({ dinnerNote: String(el.value).slice(0, 60) });
+};
 
 /* Minibar */
 VIEWS.minibar = {
@@ -595,8 +832,8 @@ VIEWS.muzik = {
       <form class="card" data-sub="song"><h3>Şarkı öner</h3><label class="field">Şarkı<input name="title" maxlength="80" required></label><label class="field">Sanatçı<input name="artist" maxlength="60"></label><button class="btn" style="margin-top:14px" type="submit">${ic("plus")} Kuyruğa ekle</button></form></div>`;
   }
 };
-SUB.song = async (f, fd) => { const t = String(fd.get("title") || "").trim().slice(0, 80); if (!t) return; try { await api.add("songs", { title: t, artist: String(fd.get("artist") || "").trim().slice(0, 60), uid: uid(), name: S.me.name, votes: [uid()], played: false, at: Date.now() }); f.reset(); await flag("muzik"); toast("Şarkı kuyruğa eklendi."); feed(`kuyruğa şarkı ekledi: ${t}`, "song"); } catch (e) { toast(errMsg(e)); } };
-ACT.vote = async b => { const c = b.dataset.c, id = b.dataset.id, doc = S[c].find(x => x.id === id); if (!doc) return; const on = (doc.votes || []).includes(uid()); try { await api.patch(`${c}/${id}`, { votes: on ? ops.remove(uid()) : ops.union(uid()) }); if (c === "songs") await flag("muzik"); } catch (e) { toast(errMsg(e)); } };
+SUB.song = async (f, fd) => { const t = String(fd.get("title") || "").trim().slice(0, 80); if (!t) return; try { await api.add("songs", { title: t, artist: String(fd.get("artist") || "").trim().slice(0, 60), uid: uid(), name: S.me.name, votes: [uid()], played: false, at: Date.now() }); f.reset(); await flag("muzik"); toast("Şarkı kuyruğa eklendi."); wizAuto("muzik", 700); feed(`kuyruğa şarkı ekledi: ${t}`, "song"); } catch (e) { toast(errMsg(e)); } };
+ACT.vote = async b => { const c = b.dataset.c, id = b.dataset.id, doc = S[c].find(x => x.id === id); if (!doc) return; const on = (doc.votes || []).includes(uid()); try { await api.patch(`${c}/${id}`, { votes: on ? ops.remove(uid()) : ops.union(uid()) }); if (c === "songs") { await flag("muzik"); wizAuto("muzik", 700); } } catch (e) { toast(errMsg(e)); } };
 ACT.played = async b => { const s = S.songs.find(x => x.id === b.dataset.id); if (s) await api.patch("songs/" + s.id, { played: !s.played }).catch(e => toast(errMsg(e))); };
 ACT.delSong = async b => { await api.del("songs/" + b.dataset.id).catch(e => toast(errMsg(e))); };
 
@@ -626,7 +863,7 @@ async function saveScore(g, v) {
   try {
     if (better) { await api.set("scores/" + id, { uid: uid(), name: S.me.name, color: S.me.color, game: g.id, score: v, at: Date.now() }); toast(cur ? `Yeni rekorun: ${fmtScore(g, v)}` : `Skorun kaydedildi: ${fmtScore(g, v)}`); const r = ranking(g); if (!r.length || (g.better === "low" ? v < r[0].score : v > r[0].score)) feed(`${g.t} oyununda liderliği aldı: ${fmtScore(g, v)}`, "game"); }
     else toast(`Skor: ${fmtScore(g, v)} · en iyin ${fmtScore(g, cur.score)}`);
-    await flag("oyun");
+    await flag("oyun"); wizAuto("oyun", 1600);
   } catch (e) { toast(errMsg(e)); }
 }
 ACT.game = b => { gameSel = b.dataset.id; $$(".gtab").forEach(x => x.classList.toggle("on", x.dataset.id === gameSel)); $("#gt").textContent = GAMES.find(g => g.id === gameSel).t; startGame(); lbRender(); };
@@ -657,8 +894,8 @@ let lastSend = 0;
 SUB.chat = async (f, fd) => {
   const t = String(fd.get("text") || "").trim().slice(0, 300); if (!t) return;
   if (Date.now() - lastSend < 1200) { toast("Biraz yavaş."); return; } lastSend = Date.now();
-  f.reset(); f.querySelector("input").focus();
-  try { await api.add("chat", { uid: uid(), name: S.me.name, color: S.me.color, text: t, at: Date.now() }); await flag("lobi"); } catch (e) { toast(errMsg(e)); }
+  f.reset(); if (routeOf() === "pasaport") document.activeElement && document.activeElement.blur(); else f.querySelector("input").focus();
+  try { await api.add("chat", { uid: uid(), name: S.me.name, color: S.me.color, text: t, at: Date.now() }); await flag("lobi"); wizAuto("lobi", 300); } catch (e) { toast(errMsg(e)); }
 };
 ACT.delMsg = async b => { await api.del("chat/" + b.dataset.id).catch(e => toast(errMsg(e))); };
 
@@ -769,7 +1006,6 @@ async function removeMember(id, ban) {
   const m = byId(id); if (!m) return;
   const tasks = [];
   if (m.spot) tasks.push(api.del("spots/" + m.spot).catch(() => {}));
-  if (m.bath) tasks.push(api.del("bath/" + m.bath).catch(() => {}));
   tasks.push(api.del("private/" + id).catch(() => {}));
   await Promise.all(tasks);
   if (ban) await api.set("banned/" + id, { name: m.name, at: Date.now() });
@@ -792,9 +1028,7 @@ ADM.ayar = () => {
     <label class="field">Taksi başı ücret (₺)<input type="number" name="taxiFare" min="0" max="20000" value="${+c.taxiFare}"></label>
     <label class="field">Ulaşım kararı${sel("transport", [["karar", "Karar bekleniyor"], ["toplu", "Toplu taşıma"], ["taksi", "Taksi"]], c.transport)}</label>
     <label class="field">Film kararı${sel("filmFinal", [["", "Oylamaya bırak"], ...allFilms().map(f => [f.id, f.t])], c.filmFinal)}</label>
-    <label class="field">Akşam yemeği kararı${sel("dinnerFinal", [["", "Oylamaya bırak"], ...DINNER.map(d => [d.id, d.t])], c.dinnerFinal)}</label>
-    <label class="field">Banyo sırası başlangıç<input type="time" name="bathFrom" value="${esc(c.bathFrom)}"></label>
-    <label class="field">Banyo sırası bitiş<input type="time" name="bathTo" value="${esc(c.bathTo)}"></label>
+    <label class="field">Akşam yemeği kararı${sel("dinnerFinal", [["", "Oylamaya bırak"], ...DINNER.map(d => [d.id, d.t]), ...tally("dinner", DINNER).filter(x => isOwn(x.id)).map(x => [x.id, x.t + " (misafir yazdı)"])], c.dinnerFinal)}</label>
     <label class="field">Rezervasyonlar${sel("resOpen", [["1", "Açık"], ["0", "Kapalı"]], c.resOpen === false ? "0" : "1")}</label></div>
     <label class="field">Güzergah notu<span class="h">Sadece davetli misafirler görür (Ulaşım sayfası)</span><input name="routeNote" maxlength="200" value="${esc(c.routeNote || "")}"></label>
     <label class="field">Duyuru bandı<input name="notice" maxlength="140" value="${esc(c.notice)}" placeholder="Herkesin en üstte göreceği kısa duyuru"></label>
@@ -805,7 +1039,7 @@ ADM.ayar = () => {
 SUB.cfg = async (f, fd) => {
   const g = k => String(fd.get(k) || "");
   const tr = ["karar", "toplu", "taksi"].includes(g("transport")) ? g("transport") : "karar";
-  const c = { schoolOut: tmin(g("schoolOut")) != null ? g("schoolOut") : DEFAULT_CFG.schoolOut, meet: g("meet").slice(0, 60) || DEFAULT_CFG.meet, travel: clamp(+g("travel") || 40, 5, 240), taxiTravel: clamp(+g("taxiTravel") || 20, 5, 240), routeNote: g("routeNote").slice(0, 200), cap: clamp(+g("cap") || 6, 1, 20), taxiFare: clamp(+g("taxiFare") || 0, 0, 20000), transport: tr, filmFinal: g("filmFinal"), dinnerFinal: g("dinnerFinal"), bathFrom: tmin(g("bathFrom")) != null ? g("bathFrom") : DEFAULT_CFG.bathFrom, bathTo: tmin(g("bathTo")) != null ? g("bathTo") : DEFAULT_CFG.bathTo, bathStep: S.cfg.bathStep || 15, resOpen: g("resOpen") !== "0", notice: g("notice").slice(0, 140), required: fd.getAll("required"), spotsOff: fd.getAll("spotsOff") };
+  const c = { schoolOut: tmin(g("schoolOut")) != null ? g("schoolOut") : DEFAULT_CFG.schoolOut, meet: g("meet").slice(0, 60) || DEFAULT_CFG.meet, travel: clamp(+g("travel") || 40, 5, 240), taxiTravel: clamp(+g("taxiTravel") || 20, 5, 240), routeNote: g("routeNote").slice(0, 200), cap: clamp(+g("cap") || 6, 1, 20), taxiFare: clamp(+g("taxiFare") || 0, 0, 20000), transport: tr, filmFinal: g("filmFinal"), dinnerFinal: g("dinnerFinal"), resOpen: g("resOpen") !== "0", notice: g("notice").slice(0, 140), required: fd.getAll("required"), spotsOff: fd.getAll("spotsOff") };
   try { await api.set("config/main", c, true); toast("Ayarlar kaydedildi."); if (c.notice && c.notice !== S.cfg.notice) feed(`duyuru yaptı: ${c.notice}`, "notice"); } catch (e) { toast(errMsg(e)); }
 };
 
@@ -835,11 +1069,10 @@ ADM.mod = () => { const L = [...S.chat].sort((a, b) => b.at - a.at).slice(0, 40)
 ACT.modDel = async b => { await api.del(`${b.dataset.c}/${b.dataset.id}`).catch(e => toast(errMsg(e))); };
 
 ADM.veri = () => `<div class="cols"><div class="card"><h3>Dışa aktar</h3><p class="mut small" style="margin-top:6px">Tüm misafir ve tercih verisini JSON olarak kopyala.</p><button class="btn gh" style="margin-top:12px" data-act="export">Kopyala</button></div>
-  <div class="card"><h3>Sıfırla</h3><p class="mut small" style="margin-top:6px">Yatak yerlerini ya da banyo saatlerini boşalt.</p><div class="row" style="margin-top:12px"><button class="btn gh sm" data-act="resetSpots">Yatakları boşalt</button><button class="btn gh sm" data-act="resetBath">Banyo saatlerini boşalt</button></div>
+  <div class="card"><h3>Sıfırla</h3><p class="mut small" style="margin-top:6px">Tüm yatak yerlerini boşalt.</p><div class="row" style="margin-top:12px"><button class="btn gh sm" data-act="resetSpots">Yatakları boşalt</button></div>
   ${DEMO ? `<h3 style="margin-top:20px">Demo</h3><p class="mut small" style="margin-top:6px">Görünümü denemek için örnek misafirler ekle ya da demo verisini tamamen sil.</p><div class="row" style="margin-top:12px"><button class="btn gh sm" data-act="demoSeed">Örnek misafirler ekle</button><button class="btn bad sm" data-act="demoReset">Demo verisini sil</button></div>` : ""}</div></div>`;
-ACT.export = async () => { const d = { at: new Date().toISOString(), cfg: S.cfg, members: S.members, spots: S.spots, bath: S.bath, expenses: S.expenses, tasks: S.tasks, songs: S.songs, polls: S.polls }; try { await navigator.clipboard.writeText(JSON.stringify(d, null, 2)); toast("Veri panoya kopyalandı."); } catch (e) { toast("Kopyalanamadı."); } };
+ACT.export = async () => { const d = { at: new Date().toISOString(), cfg: S.cfg, members: S.members, spots: S.spots, expenses: S.expenses, tasks: S.tasks, songs: S.songs, polls: S.polls }; try { await navigator.clipboard.writeText(JSON.stringify(d, null, 2)); toast("Veri panoya kopyalandı."); } catch (e) { toast("Kopyalanamadı."); } };
 ACT.resetSpots = async b => { if (!confirmTwice(b, "Emin misin?")) return; for (const s of S.spots) { await api.del("spots/" + s.id).catch(() => {}); if (byId(s.uid)) await api.patch("members/" + s.uid, { spot: "" }).catch(() => {}); } toast("Yatak yerleri boşaltıldı."); };
-ACT.resetBath = async b => { if (!confirmTwice(b, "Emin misin?")) return; for (const s of S.bath) { await api.del("bath/" + s.id).catch(() => {}); if (byId(s.uid)) await api.patch("members/" + s.uid, { bath: "" }).catch(() => {}); } toast("Banyo saatleri boşaltıldı."); };
 ACT.demoReset = async b => { if (!confirmTwice(b, "Emin misin?")) return; api.resetDemo && api.resetDemo(); await api.logout(); location.hash = "#/"; };
 ACT.demoSeed = async () => {
   const names = [["Emre Yılmaz", "11-B"], ["Ahmet Emre", "11-B"], ["Deniz Kaya", "11-A"], ["Mert Demir", "11-C"]];
